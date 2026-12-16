@@ -8,7 +8,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from sklearn.metrics import r2_score
 
-mag_cal_file = "b_field_calibration_2x2x2Mag_May2026_35deg_cal_interpolated.xlsx"
+mag_cal_file = "b_field_calibration_2x2x2Mag_May2026_0deg_cal_interpolated.xlsx"
 df = pd.read_excel(mag_cal_file, sheet_name="Calibration Matrix", header=None)
 
 numeric_df = df.apply(pd.to_numeric, errors='coerce')  # convert all values to numeric, non-convertible values become NaN
@@ -139,10 +139,10 @@ b_field_cal_df = pd.DataFrame({
 })
 
 # Save the DataFrame to an Excel file
-# with pd.ExcelWriter("b_field_calibration_fitted_params.xlsx", mode='a', engine='openpyxl') as writer:
-#     b_field_cal_df.to_excel(writer, sheet_name="Polar = -35 deg", index=False)
+with pd.ExcelWriter("b_field_calibration_fitted_params.xlsx", mode='a', engine='openpyxl') as writer:
+    b_field_cal_df.to_excel(writer, sheet_name="Polar = 0 deg", index=False)
 
-b_field_cal_df.to_excel("b_field_calibration_fitted_params.xlsx", sheet_name="Polar = 35 deg", index=False)
+# b_field_cal_df.to_excel("b_field_calibration_fitted_params.xlsx", sheet_name="Polar = 35 deg", index=False)
 
 
 # %%
@@ -218,11 +218,17 @@ def find_z_for_b_from_fits(b_target, azi, polar):
         return fit_off_inv_cube(z, *popt) - b_target
 
     z_solution = fsolve(z_solver, x0=(z_min + z_max) / 2)
-    return z_solution[0]
+    return z_solution[0], z_min, z_max
 
 azi_choice = 56  # degrees
 polar_choice = 35  # degrees
-b_target = 2000  # G
-z_for_b_from_fits = find_z_for_b_from_fits(b_target, azi_choice, polar_choice)
-print(f"Estimated z position for B = {b_target} G using fit parameters from file for azi {azi_choice} degrees, polar {polar_choice} deg: {z_for_b_from_fits:.2f} mm")
+b_target = 2800  # G
+z_for_b_from_fits, z_min, z_max = find_z_for_b_from_fits(b_target, azi_choice, polar_choice)
+
+print(f"Z range: {z_min} mm to {z_max} mm")
+if z_for_b_from_fits < z_min or z_for_b_from_fits > z_max:
+    print(f"Estimated z position for B = {b_target} G using fit parameters from file for azi {azi_choice} degrees, polar {polar_choice} deg is out of range: {z_for_b_from_fits:.2f} mm")
+else:
+    print(f"Estimated z position for B = {b_target} G using fit parameters from file for azi {azi_choice} degrees, polar {polar_choice} deg: {z_for_b_from_fits:.2f} mm")
+
 # %%
