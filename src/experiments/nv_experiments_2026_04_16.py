@@ -348,7 +348,7 @@ class SpinMeasurements:
             elif arr.ndim != 1:
                 raise ValueError(f"Expected 1D or 2D input per channel, got shape {arr.shape}")
 
-            arr = arr.ravel()
+            arr = arr.ravel() # dim (n * runs * pts,)
 
             block = n * pts
             size = arr.size
@@ -366,7 +366,7 @@ class SpinMeasurements:
 
             ch_out = []
             for j in range(n):
-                avg = per_point[:, j].reshape(runs, pts).mean(axis=0)
+                avg = per_point[:, j].reshape(runs, pts).mean(axis=0) # dim (pts,)
                 ch_out.append(avg)
 
             out_channels.append(ch_out)
