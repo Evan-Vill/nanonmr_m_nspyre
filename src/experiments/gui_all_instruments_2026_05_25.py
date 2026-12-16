@@ -13,7 +13,7 @@ Evan Villafranca - 2022
 
 from importlib import reload
 import logging
-from multiprocessing import Queue
+from multiprocessing import Event, Queue
 from queue import Empty
 
 from pyqtgraph import ComboBox, SpinBox
@@ -32,6 +32,8 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QRadioButton,
+    QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -117,33 +119,10 @@ class InstWidget(QWidget):
         self._setup_professional_styles()
 
         self.q = Queue()
-
-        # magnet stage widgets
-        self.magnet_label = QLabel("Magnet Stage Control")
-        self.magnet_label.setFixedHeight(40)
-        self.magnet_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.magnet_label.setFont(self.header_font)
-        self.magnet_label.setStyleSheet(self.magnet_header_style)
-
-        self.all_disable_button = QPushButton("ENABLE MAGNET STAGES")
-        self.all_disable_button.setStyleSheet(self.all_disable_button_style)
-        self.all_disable_button.setFont(self.label_font)
-        self.all_disable_proc = ProcessRunner()
-        self.all_disable_button.clicked.connect(self.all_disable_clicked)
-
-        self.all_standby_button = QPushButton("STANDBY")
-        self.all_standby_button.setStyleSheet(self.standby_button_style)
-        self.all_standby_button.setFont(self.label_font)
-        self.all_standby_proc = ProcessRunner()
-        self.all_standby_button.clicked.connect(self.all_standby_clicked)
-
-        self.status_label = QLabel("Magnets status here")
-        self.status_label.setStyleSheet(self.status_label_style)
-        self.status_label.setFixedHeight(40)
-        self.status_label.setFont(self.label_font)
+        self._mag_stop_event = Event()
 
         # initialize widgets
-        self.init_b_widgets()
+        self.init_mag_widgets()
         self.init_r_widgets()
         self.init_polar_widgets()
         self.init_azi_widgets()
@@ -170,9 +149,11 @@ class InstWidget(QWidget):
         """Setup centralized professional styling for all widgets."""
         # Define fonts
         self.base_font = QtGui.QFont("Segoe UI", 12)
-        self.label_font = QtGui.QFont("Segoe UI", 12)
+        self.label_font = QtGui.QFont("Segoe UI", 13)
         self.larger_label_font = QtGui.QFont("Segoe UI", 13)
-        self.header_font = QtGui.QFont("Segoe UI", 14)
+        self.largest_label_font = QtGui.QFont("Segoe UI", 20)
+        self.largest_label_font.setBold(True)
+        self.header_font = QtGui.QFont("Segoe UI", 18)
         self.header_font.setBold(True)
 
         # Frame header styles (colored bars at top of frames)
@@ -188,8 +169,8 @@ class InstWidget(QWidget):
         """
         self.b_field_header_style = """
             QLabel {
-                background-color: rgba(207, 97, 97, 0.10);
-                color: white;
+                background-color: white;
+                color: rgba(150, 80, 80, 1);
                 padding: 8px;
                 font-weight: bold;
                 border-bottom: 2px solid #CF6161;
@@ -206,6 +187,17 @@ class InstWidget(QWidget):
                 border-radius: 6px;
             }
         """
+        self.thor_header_motion_style = """
+            QLabel {
+                background-color: rgba(88, 34, 122, 0.18);
+                color: yellow;
+                padding: 8px;
+                font-weight: bold;
+                border-bottom: 2px solid #6E3FAF;
+                border-radius: 6px;
+            }
+        """
+
         self.status_header_style = """
             QLabel {
                 background-color: rgba(113, 113, 113, 0.10);
@@ -258,74 +250,96 @@ class InstWidget(QWidget):
         """
 
         # Magnet control button: Dark Gray with white border
-        self.magnet_button_style = """
+        self.magnet_move_button_style = """
             QPushButton {
-                background-color: #333333;
+                background-color: rgba(88, 34, 122, 0.18);
                 color: white;
-                border: 1px solid #555555;
+                border: 2px solid #6E3FAF;
                 border-radius: 4px;
                 padding: 6px 12px;
                 font-weight: bold;
             }
             QPushButton:hover {
-                background-color: #444444;
+                background-color: rgba(88, 34, 122, 0.28);
             }
             QPushButton:pressed {
-                background-color: #555555;
+                background-color: rgba(88, 34, 122, 0.38);
+            }
+        """
+        
+        self.magnet_stop_button_style = """
+            QPushButton {
+                background-color: rgba(130, 26, 7, 0.25);
+                color: white;
+                border: 2px solid #FF2500;
+                border-radius: 4px;
+                padding: 6px 12px;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: rgba(130, 26, 7, 0.35);
+            }
+            QPushButton:pressed {
+                background-color: rgba(130, 26, 7, 0.45);
             }
         """
 
         # Standby button: Yellow/Green
         self.standby_button_style = """
             QPushButton {
-                background-color: #474b00;
-                color: white;
-                border: 1px solid #d7d700;
+                background-color: #3b3f12;
+                color: #f2f1d6;
+                border: 2px solid #a9a65a;
                 border-radius: 4px;
                 padding: 6px 12px;
+                font-style: italic;
                 font-weight: bold;
             }
             QPushButton:hover {
-                background-color: #5f5f1f;
+                background-color: #4a4f1c;
             }
             QPushButton:pressed {
-                background-color: #3f4b00;
+                background-color: #2f3310;
             }
         """
 
         # All disable/enable button: Teal (complementary to standby yellow)
-        self.all_disable_button_style = """
+        self.all_disable_button_style_active = """
             QPushButton {
-                background-color: #1A7A7A;
-                color: white;
-                border: 1px solid #5EBBBB;
+                background-color: rgba(0, 110, 20, 0.25);
+                color: #CDEFD8;
+                border: 2px solid #5CC78A;
                 border-radius: 4px;
                 padding: 6px 12px;
+                font-style: italic;
                 font-weight: bold;
             }
             QPushButton:hover {
-                background-color: #2A8E8E;
+                background-color: rgba(0, 110, 20, 0.35);
+                border-color: #6ED79A;
             }
             QPushButton:pressed {
-                background-color: #0F5555;
+                background-color: rgba(0, 110, 20, 0.45);
+                border-color: #7CE6A8;
             }
         """
-
-        # B field button: Dark Red
-        self.b_field_button_style = """
+        self.all_disable_button_style_inactive = """
             QPushButton {
-                background-color: #7D001D;
-                color: white;
-                border: 1px solid #BB3333;
+                background-color: rgba(130, 26, 7, 0.25);
+                color: #FFD2B8;
+                border: 2px solid #F08A5B;
                 border-radius: 4px;
                 padding: 6px 12px;
+                font-style: italic;
                 font-weight: bold;
             }
             QPushButton:hover {
-                background-color: #8B1628;
+                background-color: rgba(130, 26, 7, 0.35);
+                border-color: #F59A6A;
             }
             QPushButton:pressed {
-                background-color: #6B0018;
+                background-color: rgba(130, 26, 7, 0.45);
+                border-color: #FAB078;
             }
         """
 
@@ -383,29 +397,65 @@ class InstWidget(QWidget):
             }
         """
 
-        # AWG combobox
-        self.awg_combobox_style = """
+        # Combobox
+        self.combobox_style = """
             QComboBox {
-                background-color: #2a2a2a;
+                background-color: #1a1a1a;
                 color: white;
-                border: 1px solid #505050;
-                border-radius: 4px;
-                padding: 4px;
+                border: 2px solid #FF8C00;
+                border-radius: 6px;
+                padding: 6px 8px;
+                font-weight: 500;
+            }
+            QComboBox:hover {
+                background-color: #252525;
+                border: 2px solid #FFA500;
             }
             QComboBox:focus {
-                background-color: #323232;
-                border: 2px solid #D78100;
-                padding: 3px;
+                background-color: #2a2a2a;
+                border: 2px solid #FFB84D;
+                padding: 6px 8px;
+                outline: none;
+            }
+            QComboBox:on {
+                background-color: #1f1f1f;
+                border: 2px solid #FFB84D;
             }
             QComboBox::drop-down {
                 border: none;
-                background-color: #2a2a2a;
+                background-color: transparent;
+                border-left: 1px solid #FF8C00;
+                width: 30px;
+            }
+            QComboBox::down-arrow {
+                image: none;
+                width: 12px;
+                height: 12px;
+            }
+            QComboBox::down-arrow:on {
+                top: 1px;
             }
             QComboBox QAbstractItemView {
-                background-color: #2a2a2a;
+                background-color: #1f1f1f;
                 color: white;
-                selection-background-color: #AB5E00;
-                border: 1px solid #AB5E00;
+                border: 2px solid #FF8C00;
+                border-radius: 4px;
+                outline: none;
+                selection-background-color: #FF8C00;
+                selection-color: white;
+                padding: 3px 0px;
+            }
+            QComboBox QAbstractItemView::item {
+                padding: 6px 8px;
+                border-radius: 2px;
+            }
+            QComboBox QAbstractItemView::item:hover {
+                background-color: #FFB84D;
+                color: #1a1a1a;
+            }
+            QComboBox QAbstractItemView::item:selected {
+                background-color: #FF8C00;
+                color: white;
             }
         """
 
@@ -438,7 +488,7 @@ class InstWidget(QWidget):
         # Text edit
         self.lineedit_style = """
             QLineEdit {
-                background-color: #2a2a2a;
+                background-color: #141414;
                 color: white;
                 border: 1px solid #505050;
                 border-radius: 4px;
@@ -529,6 +579,28 @@ class InstWidget(QWidget):
                 padding-left: 8px;
             }
         """
+        
+        self.enabled_label_style_active = """
+            QLabel {
+                color: #00FF2E;
+                background-color: rgba(0, 110, 20, 0.3);
+                border: 1px solid #00FF2E;
+                border-radius: 4px;
+                padding: 4px 8px;
+                font-style: italic;
+            }
+        """
+        
+        self.enabled_label_style_inactive = """
+            QLabel {
+                color: #FF5500;
+                background-color: rgba(130, 26, 7, 0.3);
+                border: 1px solid #FF5500;
+                border-radius: 4px;
+                padding: 4px 8px;
+                font-style: italic;
+            }
+        """
 
     def set_experiment_inst_queue(self, q):
         self.exp_inst_queue = q
@@ -585,17 +657,18 @@ class InstWidget(QWidget):
         polar_pos_init = self._mgr.thor_polar.current_position
         azi_pos_init = self._mgr.thor_azi.current_position
 
-        self.r_label.setText(f"Step 3: R = {z_pos_init:.1f} mm")
+        self.r_label.setText(f"z = {z_pos_init:.1f} mm")
+        self.d_label.setText(f"d = {self.d_from_z(z_pos_init):.1f} mm")
         self.polar_label.setText(
-            f"Step 2: \u03b8 = {polar_pos_init:.1f}\N{DEGREE SIGN}"
+            f"\u03b8 = {polar_pos_init:.1f}\N{DEGREE SIGN}"
         )
         self.azi_label.setText(
-            f"Step 1: \u03c6 = {azi_pos_init:.1f}\N{DEGREE SIGN}"
+            f"\u03c6 = {azi_pos_init:.1f}\N{DEGREE SIGN}"
         )
 
-        self.r_label.setStyleSheet("color: white;")
-        self.polar_label.setStyleSheet("color: white;")
-        self.azi_label.setStyleSheet("color: white;")     
+        self.r_label.setStyleSheet(self.thor_header_style)
+        self.polar_label.setStyleSheet(self.thor_header_style)
+        self.azi_label.setStyleSheet(self.thor_header_style)
 
         self.check_queue_from_mag()
 
@@ -763,36 +836,106 @@ class InstWidget(QWidget):
         eff.setOpacity(1.0 if enabled else dim_opacity)
 
     # CREATE WIDGETS
-    def init_b_widgets(self):
-        """B field widgets"""
-        self.b_label = QLabel("Magnetic Field")
-        self.b_label.setFixedHeight(40)
-        self.b_label.setFont(self.header_font)
-        self.b_label.setStyleSheet(self.b_field_header_style)
-        self.b_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    def init_mag_widgets(self):
+        # magnet stage widgets
+        self.magnet_label = QLabel("Magnet Stage Control")
+        self.magnet_label.setFixedHeight(52)
+        self.magnet_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.magnet_label.setFont(self.header_font)
+        self.magnet_label.setStyleSheet(self.magnet_header_style)
+        
+        self.magnet_instruction_header_label = QLabel("Magnet Alignment Instructions:")
+        magnet_instruction_font = QFont(self.label_font)
+        magnet_instruction_font.setItalic(True)
+        self.magnet_instruction_header_label.setFont(magnet_instruction_font)
+        self.magnet_instruction_header_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.magnet_instruction_header_label.setFixedHeight(23)
+        self.magnet_instruction_header_label.setStyleSheet(
+            "padding: 0px 4px 0px 4px;"
+        )
+        
+        self.magnet_instruction_text_label = QLabel(
+            "1. Set azimuthal angle φ position (either absolute stage angle or jog relative to the current position).\n\n"
+            "2. Set polar angle θ position (same options as above).\n\n"
+            "3. Set Zaber linear stage position directly, or set a target B field and let the software calculate Z for you.\n\n"
+        )
+        magnet_instruction_font.setPointSize(max(1, self.label_font.pointSize() - 2))
+        self.magnet_instruction_text_label.setFont(magnet_instruction_font)
+        self.magnet_instruction_text_label.setStyleSheet(
+            "background-color: #1a1a1a; padding: 2px 0px;"
+        )
+        self.magnet_instruction_text_label.setWordWrap(True)
+        self.magnet_instruction_text_label.setMinimumWidth(260)
+        self.magnet_instruction_text_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
 
-        self.phi_label = QLabel("Set \u03c6: ")
-        self.phi_label.setFixedHeight(40)
-        self.phi_label.setFont(self.larger_label_font)
+        self.magnet_instruction_scroll = QScrollArea()
+        self.magnet_instruction_scroll.setWidget(self.magnet_instruction_text_label)
+        self.magnet_instruction_scroll.setWidgetResizable(True)
+        self.magnet_instruction_scroll.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.magnet_instruction_scroll.setMinimumWidth(260)
+        self.magnet_instruction_scroll.setMaximumHeight(150)
+        self.magnet_instruction_scroll.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
+        self.magnet_instruction_scroll.setStyleSheet(
+            "QScrollArea { background-color: #1a1a1a; border: none; }"
+            "QScrollBar:vertical { background-color: #202020; border: 1px solid #3d3d3d; width: 12px; }"
+            "QScrollBar::handle:vertical { background-color: #7a7a7a; border-radius: 6px; min-height: 24px; }"
+            "QScrollBar::handle:vertical:hover { background-color: #9a9a9a; }"
+        )
 
-        self.phi_position = QLineEdit()
-        self.phi_position.setStyleSheet(self.lineedit_style)
-        self.phi_position.setFont(self.label_font)
+        self.all_disable_button = QPushButton("ENABLE MAGNET STAGES")
+        self.all_disable_button.setStyleSheet(self.all_disable_button_style_active)
+        self.all_disable_button.setFont(self.label_font)
+        self.all_disable_proc = ProcessRunner()
+        self.all_disable_button.clicked.connect(self.all_disable_clicked)
 
-        self.target_b_label = QLabel("Field (G): ")
-        self.target_b_label.setFixedHeight(40)
-        self.target_b_label.setFont(self.larger_label_font)
+        self.all_standby_button = QPushButton("MOVE TO STANDBY")
+        self.all_standby_button.setStyleSheet(self.standby_button_style)
+        self.all_standby_button.setFont(self.label_font)
+        self.all_standby_proc = ProcessRunner()
+        self.all_standby_button.clicked.connect(self.all_standby_clicked)
 
-        self.target_b_value = QLineEdit()
-        self.target_b_value.setStyleSheet(self.lineedit_style)
-        self.target_b_value.setFont(self.label_font)
+        self.stop_all_button = QPushButton("STOP ALL")
+        self.stop_all_button.setStyleSheet(self.magnet_stop_button_style)
+        self.stop_all_button.setFont(self.label_font)
+        self.stop_all_proc = ProcessRunner()
+        self.stop_all_button.clicked.connect(self.stop_all_motion_clicked)
 
-        self.b_execute_button = QPushButton("Go To B Field")
-        self.b_execute_button.setStyleSheet(self.b_field_button_style)
-        self.b_execute_button.setFont(self.label_font)
-        self.b_execute_button_proc = ProcessRunner()
-        self.b_execute_button.clicked.connect(
-            lambda: self.single_move_clicked("B_zaber")
+        self.status_label = QLabel("Magnets status here")
+        self.status_label.setStyleSheet(
+            f"{self.status_label_style} padding: 2px 0px;"
+        )
+        self.status_label.setFont(self.label_font)
+        self.status_label.setWordWrap(True)
+        self.status_label.setMaximumHeight(150)
+        self.status_label.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
+        
+        self.status_scroll_area = QScrollArea()
+        self.status_scroll_area.setWidget(self.status_label)
+        self.status_scroll_area.setWidgetResizable(True)
+        self.status_scroll_area.setMinimumWidth(260)
+        self.status_scroll_area.setMaximumHeight(150)
+        self.status_scroll_area.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
+        self.status_scroll_area.setStyleSheet(
+            "QScrollArea { background-color: #1a1a1a; border: none; }"
+            "QScrollBar:vertical { background-color: #202020; border: 1px solid #3d3d3d; width: 12px; }"
+            "QScrollBar::handle:vertical { background-color: #7a7a7a; border-radius: 6px; min-height: 24px; }"
+            "QScrollBar::handle:vertical:hover { background-color: #9a9a9a; }"
         )
 
     def init_r_widgets(self):
@@ -803,14 +946,16 @@ class InstWidget(QWidget):
             effect.setOpacity(0.3)
             self.r_opacity_effects.append(effect)
 
-        self.r_label = QLabel("Step 3: R")
+        self.r_label = QLabel("z")
         self.r_label.setFixedHeight(40)
-        self.r_label.setFont(self.header_font)
+        self.r_label.setFixedWidth(200)
+        self.r_label.setFont(self.largest_label_font)
         self.r_label.setStyleSheet(self.thor_header_style)
 
-        self.r_move_checkbox = QCheckBox("R Move Type: ")
+        self.r_move_checkbox = QCheckBox("Zaber Move Type: ")
         self.r_move_checkbox.setChecked(False)
         self.r_move_checkbox.setFont(self.label_font)
+        self.r_move_checkbox.setFixedWidth(185)
         self.r_move_checkbox.setStyleSheet(
             "QCheckBox::indicator:hover {background-color : yellow;}"
             "QCheckBox::indicator:pressed {background-color : lightgreen;}"
@@ -820,21 +965,28 @@ class InstWidget(QWidget):
         )
 
         self.r_move_types = QComboBox()
-        self.r_move_types.addItems(["Abs.", "Rel.", "B"])
+        self.r_move_types.addItems(["Absolute", "Jog", "B Field"])
         self.r_move_types.setFont(self.label_font)
-        self.r_move_types.setStyleSheet(self.awg_combobox_style)
+        self.r_move_types.setStyleSheet(self.combobox_style)
+        self.r_move_types.setFixedWidth(90)
         self.r_move_types.currentIndexChanged.connect(self.r_move_type_changed)
-        self.r_move_option = "Abs."
-
-        self.r_move_label = QLabel("Move R to: ")
+        self.r_move_option = "Absolute"
+        self.r_enabled_label = QLabel("DISABLED")
+        self.r_enabled_label.setFont(self.label_font)
+        self.r_enabled_label.setFixedHeight(35)
+        self.r_enabled_label.setStyleSheet(self.enabled_label_style_inactive)
+        self.r_move_label = QLabel("Move Zaber (0 \u2013 100 mm) to: ")
+        self.r_move_label.setFixedWidth(225)
         self.r_move_label.setFont(self.label_font)
         self.r_move_position = QLineEdit()
         self.r_move_position.setStyleSheet(self.lineedit_style)
         self.r_move_position.setFont(self.label_font)
+        self.r_move_position.setFixedWidth(60)
         self.r_move_position_units = QLabel("")
         self.r_move_position_units.setFont(self.label_font)
-        self.r_execute_move_button = QPushButton("MOVE Z")
-        self.r_execute_move_button.setStyleSheet(self.magnet_button_style)
+        self.r_execute_move_button = QPushButton("MOVE z")
+        self.r_execute_move_button.setFixedWidth(95)
+        self.r_execute_move_button.setStyleSheet(self.magnet_move_button_style)
         self.r_execute_move_button.setFont(self.label_font)
         self.r_execute_move_button_proc = ProcessRunner()
         self.r_execute_move_button.clicked.connect(
@@ -852,11 +1004,26 @@ class InstWidget(QWidget):
         self.r_move_position_units.setGraphicsEffect(self.r_opacity_effects[3])
         self.r_execute_move_button.setGraphicsEffect(self.r_opacity_effects[4])
 
-        self.r_stop_button = QPushButton("STOP")
-        self.r_stop_button.setStyleSheet(self.magnet_button_style)
+        self.r_stop_button = QPushButton("STOP z")
+        self.r_stop_button.setFixedWidth(95)
+        self.r_stop_button.setStyleSheet(self.magnet_stop_button_style)
         self.r_stop_button.setFont(self.label_font)
         self.r_stop_button_proc = ProcessRunner()
         self.r_stop_button.clicked.connect(lambda: self.stop_button_clicked("zaber"))
+
+        self.d_label = QLabel("d")
+        self.d_label.setFixedHeight(40)
+        self.d_label.setFixedWidth(200)
+        self.d_label.setFont(self.header_font)
+        self.d_label.setStyleSheet(self.b_field_header_style)
+        self.d_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.b_label = QLabel("B = 2100 G")
+        self.b_label.setFixedHeight(40)
+        self.b_label.setFixedWidth(200)
+        self.b_label.setFont(self.header_font)
+        self.b_label.setStyleSheet(self.b_field_header_style)
+        self.b_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
     def init_polar_widgets(self):
         """polar stage widgets"""
@@ -866,15 +1033,17 @@ class InstWidget(QWidget):
             effect.setOpacity(0.3)
             self.polar_opacity_effects.append(effect)
 
-        self.polar_label = QLabel("Step 2: \u03b8")
+        self.polar_label = QLabel("\u03b8")
         self.polar_label.setFixedHeight(40)
+        self.polar_label.setFixedWidth(200)
         self.polar_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.polar_label.setFont(self.header_font)
+        self.polar_label.setFont(self.largest_label_font)
         self.polar_label.setStyleSheet(self.thor_header_style)
 
-        self.polar_move_checkbox = QCheckBox("\u03b8 Move Type: ")
+        self.polar_move_checkbox = QCheckBox("Polar Move Type: ")
         self.polar_move_checkbox.setChecked(False)
         self.polar_move_checkbox.setFont(self.label_font)
+        self.polar_move_checkbox.setFixedWidth(185)
         self.polar_move_checkbox.setStyleSheet(
             "QCheckBox::indicator:hover {background-color : yellow;}"
             "QCheckBox::indicator:pressed {background-color : lightgreen;}"
@@ -884,19 +1053,27 @@ class InstWidget(QWidget):
         )
 
         self.polar_move_types = QComboBox()
-        self.polar_move_types.addItems(["Abs.", "Jog"])
+        self.polar_move_types.addItems(["Absolute", "Jog"])
         self.polar_move_types.currentIndexChanged.connect(self.polar_move_type_changed)
         self.polar_move_types.setFont(self.label_font)
-        self.polar_move_types.setStyleSheet(self.awg_combobox_style)
-        self.polar_move_label = QLabel("Move \u03b8 to: ")
+        self.polar_move_types.setStyleSheet(self.combobox_style)
+        self.polar_move_types.setFixedWidth(90)
+        self.polar_enabled_label = QLabel("DISABLED")
+        self.polar_enabled_label.setFont(self.label_font)
+        self.polar_enabled_label.setFixedHeight(35)
+        self.polar_enabled_label.setStyleSheet(self.enabled_label_style_inactive)
+        self.polar_move_label = QLabel(f"Move \u03b8 ({self.theta_min}\N{DEGREE SIGN} \u2013 {self.theta_max}\N{DEGREE SIGN}) to: ")
+        self.polar_move_label.setFixedWidth(225)
         self.polar_move_label.setFont(self.label_font)
         self.polar_move_position = QLineEdit()
         self.polar_move_position.setStyleSheet(self.lineedit_style)
         self.polar_move_position.setFont(self.label_font)
+        self.polar_move_position.setFixedWidth(60)
         self.polar_move_position_units = QLabel("")
         self.polar_move_position_units.setFont(self.label_font)
         self.polar_execute_move_button = QPushButton("MOVE \u03b8")
-        self.polar_execute_move_button.setStyleSheet(self.magnet_button_style)
+        self.polar_execute_move_button.setFixedWidth(95)
+        self.polar_execute_move_button.setStyleSheet(self.magnet_move_button_style)
         self.polar_execute_move_button.setFont(self.label_font)
         self.polar_execute_move_button_proc = ProcessRunner()
         self.polar_execute_move_button.clicked.connect(
@@ -914,8 +1091,9 @@ class InstWidget(QWidget):
         self.polar_move_position_units.setGraphicsEffect(self.polar_opacity_effects[3])
         self.polar_execute_move_button.setGraphicsEffect(self.polar_opacity_effects[4])
 
-        self.polar_stop_button = QPushButton("STOP")
-        self.polar_stop_button.setStyleSheet(self.magnet_button_style)
+        self.polar_stop_button = QPushButton("STOP \u03b8")
+        self.polar_stop_button.setFixedWidth(95)
+        self.polar_stop_button.setStyleSheet(self.magnet_stop_button_style)
         self.polar_stop_button.setFont(self.label_font)
         self.polar_stop_button_proc = ProcessRunner()
         self.polar_stop_button.clicked.connect(
@@ -930,15 +1108,17 @@ class InstWidget(QWidget):
             effect.setOpacity(0.3)
             self.azi_opacity_effects.append(effect)
 
-        self.azi_label = QLabel("Step 1: \u03c6")
-        self.azi_label.setFixedHeight(40)
+        self.azi_label = QLabel("\u03c6")
+        self.azi_label.setFixedHeight(52)
+        self.azi_label.setFixedWidth(200)
         self.azi_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.azi_label.setFont(self.header_font)
+        self.azi_label.setFont(self.largest_label_font)
         self.azi_label.setStyleSheet(self.thor_header_style)
 
-        self.azi_move_checkbox = QCheckBox("\u03c6 Move Type: ")
+        self.azi_move_checkbox = QCheckBox("Azimuth. Move Type: ")
         self.azi_move_checkbox.setChecked(False)
         self.azi_move_checkbox.setFont(self.label_font)
+        self.azi_move_checkbox.setFixedWidth(185)
         self.azi_move_checkbox.setStyleSheet(
             "QCheckBox::indicator:hover {background-color : yellow;}"
             "QCheckBox::indicator:pressed {background-color : lightgreen;}"
@@ -948,20 +1128,28 @@ class InstWidget(QWidget):
         )
 
         self.azi_move_types = QComboBox()
-        self.azi_move_types.addItems(["Abs.", "Jog"])
+        self.azi_move_types.addItems(["Absolute", "Jog"])
         self.azi_move_types.currentIndexChanged.connect(self.azi_move_type_changed)
         self.azi_move_types.setFont(self.label_font)
-        self.azi_move_types.setStyleSheet(self.awg_combobox_style)
-        self.azi_move_label = QLabel("Move \u03c6 to: ")
+        self.azi_move_types.setStyleSheet(self.combobox_style)
+        self.azi_move_types.setFixedWidth(90)
+        self.azi_enabled_label = QLabel("DISABLED")
+        self.azi_enabled_label.setFont(self.label_font)
+        self.azi_enabled_label.setFixedHeight(35)
+        self.azi_enabled_label.setStyleSheet(self.enabled_label_style_inactive)
+        self.azi_move_label = QLabel(f"Move \u03c6 ({self.phi_min}\N{DEGREE SIGN} \u2013 {self.phi_max}\N{DEGREE SIGN}) to: ")
+        self.azi_move_label.setFixedWidth(225)
         self.azi_move_label.setFont(self.label_font)
         self.azi_move_position = QLineEdit()
         self.azi_move_position.setStyleSheet(self.lineedit_style)
         self.azi_move_position.setFont(self.label_font)
+        self.azi_move_position.setFixedWidth(60)
         self.azi_move_position_units = QLabel("")
         self.azi_move_position_units.setFont(self.label_font)
         self.azi_execute_move_button = QPushButton("MOVE \u03c6")
-        self.azi_execute_move_button.setStyleSheet(self.magnet_button_style)
+        self.azi_execute_move_button.setStyleSheet(self.magnet_move_button_style)
         self.azi_execute_move_button.setFont(self.label_font)
+        self.azi_execute_move_button.setFixedWidth(95)
         self.azi_execute_move_button_proc = ProcessRunner()
         self.azi_execute_move_button.clicked.connect(
             lambda: self.single_move_clicked("thor_azi")
@@ -978,8 +1166,9 @@ class InstWidget(QWidget):
         self.azi_move_position_units.setGraphicsEffect(self.azi_opacity_effects[3])
         self.azi_execute_move_button.setGraphicsEffect(self.azi_opacity_effects[4])
 
-        self.azi_stop_button = QPushButton("STOP")
-        self.azi_stop_button.setStyleSheet(self.magnet_button_style)
+        self.azi_stop_button = QPushButton("STOP \u03c6")
+        self.azi_stop_button.setFixedWidth(95)
+        self.azi_stop_button.setStyleSheet(self.magnet_stop_button_style)
         self.azi_stop_button.setFont(self.label_font)
         self.azi_stop_button_proc = ProcessRunner()
         self.azi_stop_button.clicked.connect(
@@ -990,8 +1179,8 @@ class InstWidget(QWidget):
         return str(combobox.value())
     
     def init_sg396_widgets(self):
-        self.sg396_label = QLabel("Signal Generator Control")
-        self.sg396_label.setFixedHeight(40)
+        self.sg396_label = QLabel("SRS Signal Generator Control")
+        self.sg396_label.setFixedHeight(50)
         self.sg396_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.sg396_label.setFont(self.header_font)
         self.sg396_label.setStyleSheet(self.sg396_header_style)
@@ -1081,14 +1270,14 @@ class InstWidget(QWidget):
         self.sg396_status_label.setFixedHeight(40)
         self.sg396_status_label.setFont(self.label_font)
 
-        self.sg396_emit_button = QPushButton("Emit")
-        self.sg396_emit_button.setStyleSheet(self.magnet_button_style)
+        self.sg396_emit_button = QPushButton("Emit MW")
+        self.sg396_emit_button.setStyleSheet(self.magnet_move_button_style)
         self.sg396_emit_button.setFont(self.label_font)
         self.sg396_emit_button_proc = ProcessRunner()
         self.sg396_emit_button.clicked.connect(self.sg396_emit_button_clicked)
 
-        self.sg396_stop_button = QPushButton("Stop")
-        self.sg396_stop_button.setStyleSheet(self.magnet_button_style)
+        self.sg396_stop_button = QPushButton("Stop MW")
+        self.sg396_stop_button.setStyleSheet(self.magnet_stop_button_style)
         self.sg396_stop_button.setFont(self.label_font)
         self.sg396_stop_button_proc = ProcessRunner()
         self.sg396_stop_button.clicked.connect(self.sg396_stop_button_clicked)
@@ -1241,7 +1430,6 @@ class InstWidget(QWidget):
         self.awg_label.setStyleSheet(self.awg_header_style)
 
         self.awg_volt_range_ch3_label = QLabel("AWG Ch. 3 Volt. Range: ")
-        self.awg_volt_range_ch3_label.setFont(self.label_font)
         self.awg_volt_range_ch4_label = QLabel("AWG Ch. 4 Volt. Range: ")
         self.awg_volt_range_ch4_label.setFont(self.label_font)
         self.awg_samp_rate_group0_label = QLabel("AWG Group 0 Samp. Rate: ")
@@ -1253,12 +1441,12 @@ class InstWidget(QWidget):
         self.awg_volt_range_ch4_opts = ["0.2 V", "0.4 V", "0.6 V", "0.8 V", "1 V", "2 V", "3 V", "4 V", "5 V"]
         self.awg_volt_range_ch3_combobox = QComboBox()
         self.awg_volt_range_ch3_combobox.setFont(self.label_font)
-        self.awg_volt_range_ch3_combobox.setStyleSheet(self.awg_combobox_style)
+        self.awg_volt_range_ch3_combobox.setStyleSheet(self.combobox_style)
         self.awg_volt_range_ch3_combobox.addItems(self.awg_volt_range_ch3_opts)
         self.awg_volt_range_ch3_combobox.currentIndexChanged.connect(self.awg_volt_range_ch3_changed)
         self.awg_volt_range_ch4_combobox = QComboBox()
         self.awg_volt_range_ch4_combobox.setFont(self.label_font)
-        self.awg_volt_range_ch4_combobox.setStyleSheet(self.awg_combobox_style)
+        self.awg_volt_range_ch4_combobox.setStyleSheet(self.combobox_style)
         self.awg_volt_range_ch4_combobox.addItems(self.awg_volt_range_ch4_opts)
         self.awg_volt_range_ch4_combobox.currentIndexChanged.connect(self.awg_volt_range_ch4_changed)
 
@@ -1276,12 +1464,12 @@ class InstWidget(QWidget):
                                   "2.34 MHz", "1.17 MHz", "585.93 kHz", "292.96 kHz"]
         self.awg_samp_rate_group_0_combobox = QComboBox()
         self.awg_samp_rate_group_0_combobox.setFont(self.label_font)
-        self.awg_samp_rate_group_0_combobox.setStyleSheet(self.awg_combobox_style)
+        self.awg_samp_rate_group_0_combobox.setStyleSheet(self.combobox_style)
         self.awg_samp_rate_group_0_combobox.addItems(self.awg_sampling_group0_opts)
         self.awg_samp_rate_group_0_combobox.currentIndexChanged.connect(self.awg_samp_rate_group0_changed)
         self.awg_samp_rate_group_1_combobox = QComboBox()
         self.awg_samp_rate_group_1_combobox.setFont(self.label_font)
-        self.awg_samp_rate_group_1_combobox.setStyleSheet(self.awg_combobox_style)
+        self.awg_samp_rate_group_1_combobox.setStyleSheet(self.combobox_style)
         self.awg_samp_rate_group_1_combobox.addItems(self.awg_sampling_group1_opts)
         self.awg_samp_rate_group_1_combobox.currentIndexChanged.connect(self.awg_samp_rate_group1_changed)
 
@@ -1383,32 +1571,7 @@ class InstWidget(QWidget):
         )
         self.magnet_layout = QGridLayout(self.magnet_frame)
         self.magnet_layout.setSpacing(0)
-        self.magnet_layout.addWidget(self.magnet_label, 1, 1, 1, 3)
-        self.magnet_layout.addWidget(
-            self.r_label, 2, 1, 1, 1, Qt.AlignmentFlag.AlignCenter
-        )
-        self.magnet_layout.addWidget(
-            self.polar_label, 2, 2, 1, 1, Qt.AlignmentFlag.AlignCenter
-        )
-        self.magnet_layout.addWidget(
-            self.azi_label, 2, 3, 1, 1, Qt.AlignmentFlag.AlignCenter
-        )
-
-        # B frame
-        self.b_frame = QFrame(self)
-        self.b_frame.setObjectName("bFrame")
-        self.b_frame.setStyleSheet(
-            "QFrame#bFrame {background-color: #1a1a1a; border: 2px solid #CF6161; "
-            "border-radius: 8px;}"
-        )
-        self.b_layout = QGridLayout(self.b_frame)
-        self.b_layout.setSpacing(0)
-        self.b_layout.addWidget(self.b_label, 1, 1, 1, 2, Qt.AlignmentFlag.AlignCenter)
-        self.b_layout.addWidget(self.phi_label, 2, 1)
-        self.b_layout.addWidget(self.phi_position, 2, 2)
-        self.b_layout.addWidget(self.target_b_label, 3, 1)
-        self.b_layout.addWidget(self.target_b_value, 3, 2)
-        self.b_layout.addWidget(self.b_execute_button, 4, 1)
+        self.magnet_layout.addWidget(self.magnet_label, 1, 1, 1, 2)
 
         # Zaber frame
         self.zaber_frame = QFrame(self)
@@ -1419,14 +1582,15 @@ class InstWidget(QWidget):
         )
         self.r_layout = QGridLayout(self.zaber_frame)
         self.r_layout.setSpacing(0)
-        self.r_layout.addWidget(self.r_label, 1, 1, Qt.AlignmentFlag.AlignCenter)
-        self.r_layout.addWidget(self.r_move_checkbox, 1, 2)
-        self.r_layout.addWidget(self.r_move_types, 1, 3)
+        self.r_layout.addWidget(self.r_label, 1, 1, Qt.AlignmentFlag.AlignLeft)
+        self.r_layout.addWidget(self.r_move_checkbox, 1, 2, 1, 2)
+        self.r_layout.addWidget(self.r_move_types, 1, 4)
+        self.r_layout.addWidget(self.r_enabled_label, 1, 5, 1, 2, Qt.AlignmentFlag.AlignRight)
         self.r_layout.addWidget(self.r_move_label, 2, 1)
         self.r_layout.addWidget(self.r_move_position, 2, 2)
         self.r_layout.addWidget(self.r_move_position_units, 2, 3)
-        self.r_layout.addWidget(self.r_execute_move_button, 1, 4, 2, 1)
-        self.r_layout.addWidget(self.r_stop_button, 1, 5, 2, 1)
+        self.r_layout.addWidget(self.r_execute_move_button, 2, 5, 1, 1)
+        self.r_layout.addWidget(self.r_stop_button, 2, 6, 1, 1)
 
         # Thor frames (polar/azi)
         self.thor_polar_frame = QFrame(self)
@@ -1437,14 +1601,15 @@ class InstWidget(QWidget):
         )
         self.polar_layout = QGridLayout(self.thor_polar_frame)
         self.polar_layout.setSpacing(0)
-        self.polar_layout.addWidget(self.polar_label, 1, 1)
-        self.polar_layout.addWidget(self.polar_move_checkbox, 1, 2)
-        self.polar_layout.addWidget(self.polar_move_types, 1, 3)
+        self.polar_layout.addWidget(self.polar_label, 1, 1, Qt.AlignmentFlag.AlignLeft)
+        self.polar_layout.addWidget(self.polar_move_checkbox, 1, 2, 1, 2)
+        self.polar_layout.addWidget(self.polar_move_types, 1, 4)
+        self.polar_layout.addWidget(self.polar_enabled_label, 1, 5, 1, 2, Qt.AlignmentFlag.AlignRight)
         self.polar_layout.addWidget(self.polar_move_label, 2, 1)
         self.polar_layout.addWidget(self.polar_move_position, 2, 2)
         self.polar_layout.addWidget(self.polar_move_position_units, 2, 3)
-        self.polar_layout.addWidget(self.polar_execute_move_button, 1, 4, 2, 1)
-        self.polar_layout.addWidget(self.polar_stop_button, 1, 5, 2, 1)
+        self.polar_layout.addWidget(self.polar_execute_move_button, 2, 5, 1, 1)
+        self.polar_layout.addWidget(self.polar_stop_button, 2, 6, 1, 1)
 
         self.thor_azi_frame = QFrame(self)
         self.thor_azi_frame.setObjectName("thoraziFrame")
@@ -1454,14 +1619,29 @@ class InstWidget(QWidget):
         )
         self.azi_layout = QGridLayout(self.thor_azi_frame)
         self.azi_layout.setSpacing(0)
-        self.azi_layout.addWidget(self.azi_label, 1, 1)
-        self.azi_layout.addWidget(self.azi_move_checkbox, 1, 2)
-        self.azi_layout.addWidget(self.azi_move_types, 1, 3)
+        self.azi_layout.addWidget(self.azi_label, 1, 1, Qt.AlignmentFlag.AlignLeft)
+        self.azi_layout.addWidget(self.azi_move_checkbox, 1, 2, 1, 2)
+        self.azi_layout.addWidget(self.azi_move_types, 1, 4)
+        self.azi_layout.addWidget(self.azi_enabled_label, 1, 5, 1, 2, Qt.AlignmentFlag.AlignRight)
         self.azi_layout.addWidget(self.azi_move_label, 2, 1)
         self.azi_layout.addWidget(self.azi_move_position, 2, 2)
         self.azi_layout.addWidget(self.azi_move_position_units, 2, 3)
-        self.azi_layout.addWidget(self.azi_execute_move_button, 1, 4, 2, 1)
-        self.azi_layout.addWidget(self.azi_stop_button, 1, 5, 2, 1)
+        self.azi_layout.addWidget(self.azi_execute_move_button, 2, 5, 1, 1)
+        self.azi_layout.addWidget(self.azi_stop_button, 2, 6, 1, 1)
+
+        self.b_field_frame = QFrame(self)
+        self.b_field_frame.setObjectName("bFieldFrame")
+        self.b_field_frame.setStyleSheet(
+            "QFrame#bFieldFrame {background-color: #1a1a1a; border: 2px solid #854141;"
+            " border-radius: 8px;}"
+        )
+        self.b_field_layout = QGridLayout(self.b_field_frame)
+        self.b_field_layout.setSpacing(0)
+        self.b_field_layout.addWidget(self.d_label, 1, 1, 1, 1, Qt.AlignmentFlag.AlignLeft)
+        self.b_field_layout.addWidget(self.b_label, 2, 1, 1, 1, Qt.AlignmentFlag.AlignLeft)
+        self.b_field_layout.addWidget(self.all_disable_button, 2, 2, 2, 1)
+        self.b_field_layout.addWidget(self.all_standby_button, 1, 3, 1, 1)
+        self.b_field_layout.addWidget(self.stop_all_button, 2, 3, 1, 1)
 
         # status frame
         self.status_frame = QFrame(self)
@@ -1472,18 +1652,25 @@ class InstWidget(QWidget):
         )
         self.status_bar_layout = QGridLayout(self.status_frame)
         self.status_bar_layout.setSpacing(0)
-        self.status_bar_layout.addWidget(self.all_disable_button, 1, 1)
-        self.status_bar_layout.addWidget(self.all_standby_button, 2, 1)
-        self.status_bar_layout.addWidget(self.status_label, 3, 1)
+        self.status_bar_layout.setColumnStretch(1, 1)
+        self.status_bar_layout.setRowStretch(1, 0)
+        self.status_bar_layout.setRowStretch(2, 1)
+        self.status_bar_layout.setRowStretch(3, 1)
+        self.status_bar_layout.addWidget(self.magnet_instruction_header_label, 1, 1)
+        self.status_bar_layout.addWidget(self.magnet_instruction_scroll, 2, 1)
+        self.status_bar_layout.addWidget(self.status_scroll_area, 3, 1)
 
         self.individual_cmds_layout = QGridLayout()
         self.individual_cmds_layout.setSpacing(0)
-        self.individual_cmds_layout.addWidget(self.magnet_frame, 1, 1, 1, 2)
-        self.individual_cmds_layout.addWidget(self.thor_azi_frame, 2, 1, 1, 1)
-        self.individual_cmds_layout.addWidget(self.thor_polar_frame, 3, 1, 1, 1)
-        self.individual_cmds_layout.addWidget(self.zaber_frame, 4, 1, 1, 1)
-        self.individual_cmds_layout.addWidget(self.b_frame, 5, 1, 1, 1)
-        self.individual_cmds_layout.addWidget(self.status_frame, 1, 2, 5, 1)
+        self.magnet_layout.addWidget(self.thor_azi_frame, 2, 1, 1, 1)
+        self.magnet_layout.addWidget(self.thor_polar_frame, 3, 1, 1, 1)
+        self.magnet_layout.addWidget(self.zaber_frame, 4, 1, 1, 1)
+        self.magnet_layout.addWidget(self.b_field_frame, 5, 1, 1, 1)
+        self.magnet_layout.addWidget(self.status_frame, 2, 2, 4, 1)
+        # Make status_frame expand horizontally when window is resized
+        self.magnet_layout.setColumnStretch(1, 0)
+        self.magnet_layout.setColumnStretch(2, 1)
+        self.individual_cmds_layout.addWidget(self.magnet_frame, 1, 1, 1, 1)
 
         # signal generators
         self.sg396_frame = QFrame(self)
@@ -1614,38 +1801,50 @@ class InstWidget(QWidget):
     def park_all(self):
         reload(mag)
         mag_control = mag.NanoNMRMagnetMotion()
-        self.all_disable_proc.run(mag_control.disable_all)
+        self.all_disable_proc.run(
+            mag_control.disable_all,
+            **{
+                "thor_azi": self.thor_azi,
+                "thor_polar": self.thor_polar,
+                "zaber": self.zaber,
+            })
         logger.info(
             "All magnet stages have been parked upon startup of magnet alignment widget."
         )
 
+    def d_from_z(self, z_pos):
+        """Calculate physical magnet separation 'd' in mm from Zaber stage position 'z_pos'."""
+        return 235 - 2 * (100 - z_pos)
+    
     # INTERACTIVE WIDGET FUNCTIONS
     def r_move_type_changed(self):
-        # TODO: update this part
-        self.r_move_option = self.r_move_types.currentText()
-
-        match self.r_move_types.currentIndex():
-            case 2:
-                self.r_move_position_units.setText("G")
-            case _:
+        match self.r_move_types.currentText():
+            case 'Absolute':
+                self.r_move_label.setText("Move Zaber (0 \u2013 100 mm) to: ")
                 self.r_move_position_units.setText("mm")
+            case 'Jog':
+                self.r_move_label.setText("Jog Zaber stage by: ")
+                self.r_move_position_units.setText("mm")
+            case _:
+                self.r_move_label.setText("Move Zaber to B field: ")
+                self.r_move_position_units.setText("G")
 
     def azi_move_type_changed(self):
         match self.azi_move_types.currentText():
             case 'Jog':
                 self.azi_move_label.setText("Jog \u03c6 by: ")
             case _:
-                self.azi_move_label.setText("Move \u03c6 to: ")
+                self.azi_move_label.setText(f"Move \u03c6 ({self.phi_min}\N{DEGREE SIGN} \u2013 {self.phi_max}\N{DEGREE SIGN}) to: ")
 
     def polar_move_type_changed(self):
         match self.polar_move_types.currentText():
             case 'Jog':
                 self.polar_move_label.setText("Jog \u03b8 by: ")
             case _:
-                self.polar_move_label.setText("Move \u03b8 to: ")
+                self.polar_move_label.setText(f"Move \u03b8 ({self.theta_min}\N{DEGREE SIGN} \u2013 {self.theta_max}\N{DEGREE SIGN}) to: ")
 
     def move_button_checked(self, box):
-        if box.text() == "R Move Type: ":
+        if box.text() == "Zaber Move Type: ":
             if box.isChecked() is True:
                 self.r_move_types.setEnabled(True)
                 self.r_move_position.setEnabled(True)
@@ -1666,7 +1865,7 @@ class InstWidget(QWidget):
                 self.r_execute_move_button.setEnabled(False)
                 [self.r_opacity_effects[i].setEnabled(True) for i in range(5)]
 
-        elif box.text() == "\u03b8 Move Type: ":
+        elif box.text() == "Polar Move Type: ":
             if box.isChecked() is True:
                 self.polar_move_types.setEnabled(True)
                 self.polar_move_position.setEnabled(True)
@@ -1682,7 +1881,7 @@ class InstWidget(QWidget):
                 self.polar_execute_move_button.setEnabled(False)
                 [self.polar_opacity_effects[i].setEnabled(True) for i in range(5)]
 
-        elif box.text() == "\u03c6 Move Type: ":
+        elif box.text() == "Azimuth. Move Type: ":
             if box.isChecked() is True:
                 self.azi_move_types.setEnabled(True)
                 self.azi_move_position.setEnabled(True)
@@ -1701,6 +1900,8 @@ class InstWidget(QWidget):
     def single_move_clicked(self, stage):
         reload(mag)
         mag_control = mag.NanoNMRMagnetMotion()
+        if getattr(self, "_mag_stop_event", None) is not None:
+            self._mag_stop_event.clear()
 
         if self.all_disable_button.text() == "DISABLE MAGNET STAGES":
             if stage == "zaber":
@@ -1711,20 +1912,45 @@ class InstWidget(QWidget):
                         self.r_execute_move_button_proc.run(
                             mag_control.move_to_orientation,
                             **{
+                                "thor_azi": self.thor_azi,
+                                "thor_polar": self.thor_polar,
+                                "zaber": self.zaber,
                                 "stage": stage,
                                 "new_pos": new_position,
                                 "queue": self.q,
+                                "stop_event": self._mag_stop_event,
                                 "abs": True,
+                                "move_type": "Absolute"
                             },
                         )
                     elif type_idx == 1:
                         self.r_execute_move_button_proc.run(
                             mag_control.move_to_orientation,
                             **{
+                                "thor_azi": self.thor_azi,
+                                "thor_polar": self.thor_polar,
+                                "zaber": self.zaber,
                                 "stage": stage,
                                 "new_pos": new_position,
                                 "queue": self.q,
+                                "stop_event": self._mag_stop_event,
                                 "abs": False,
+                                "move_type": "Jog"
+                            },
+                        )
+                    else:
+                        self.r_execute_move_button_proc.run(
+                            mag_control.move_to_orientation,
+                            **{
+                                "thor_azi": self.thor_azi,
+                                "thor_polar": self.thor_polar,
+                                "zaber": self.zaber,
+                                "stage": stage,
+                                "new_pos": new_position,
+                                "queue": self.q,
+                                "stop_event": self._mag_stop_event,
+                                "abs": False,
+                                "move_type": "B Field Target"
                             },
                         )
                 except ValueError:
@@ -1738,20 +1964,30 @@ class InstWidget(QWidget):
                         self.polar_execute_move_button_proc.run(
                             mag_control.move_to_orientation,
                             **{
+                                "thor_azi": self.thor_azi,
+                                "thor_polar": self.thor_polar,
+                                "zaber": self.zaber,
                                 "stage": stage,
                                 "new_angle": new_position,
                                 "queue": self.q,
+                                "stop_event": self._mag_stop_event,
                                 "abs": True,
+                                "move_type": "Absolute"
                             },
                         )
                     elif type_idx == 1:
                         self.polar_execute_move_button_proc.run(
                             mag_control.move_to_orientation,
                             **{
+                                "thor_azi": self.thor_azi,
+                                "thor_polar": self.thor_polar,
+                                "zaber": self.zaber,
                                 "stage": stage,
                                 "new_angle": new_position,
                                 "queue": self.q,
+                                "stop_event": self._mag_stop_event,
                                 "abs": False,
+                                "move_type": "Jog"
                             },
                         )
                 except ValueError:
@@ -1765,102 +2001,240 @@ class InstWidget(QWidget):
                         self.azi_execute_move_button_proc.run(
                             mag_control.move_to_orientation,
                             **{
+                                "thor_azi": self.thor_azi,
+                                "thor_polar": self.thor_polar,
+                                "zaber": self.zaber,
                                 "stage": stage,
                                 "new_angle": new_position,
                                 "queue": self.q,
+                                "stop_event": self._mag_stop_event,
                                 "abs": True,
+                                "move_type": "Absolute"
                             },
                         )
                     elif type_idx == 1:
                         self.azi_execute_move_button_proc.run(
                             mag_control.move_to_orientation,
                             **{
+                                "thor_azi": self.thor_azi,
+                                "thor_polar": self.thor_polar,
+                                "zaber": self.zaber,
                                 "stage": stage,
                                 "new_angle": new_position,
                                 "queue": self.q,
+                                "stop_event": self._mag_stop_event,
                                 "abs": False,
+                                "move_type": "Jog"
                             },
                         )
                 except ValueError:
                     logger.debug("Invalid entry for new angle. Try again.")
 
             else:
-                # Move Zaber (z) to target B field
-                try:
-                    phi_val = float(self.phi_position.text())
-                    b_val = float(self.target_b_value.text())
-                except (TypeError, ValueError):
-                    pass
-                else:
-                    new_position = find_mag_pos(phi_val, b_val)
-
-                    self.status_label.setStyleSheet(
-                        "color: black; background-color: gold; border: 1px solid black;"
-                    )
-                    self.status_label.setText(
-                        f"Magnet Status: MOVING ZABER TO {new_position}..."
-                    )
-
-                    self.b_execute_button_proc.run(
-                        mag_control.move_to_orientation,
-                        **{
-                            "stage": "zaber",
-                            "new_pos": new_position,
-                            "queue": self.q,
-                            "abs": True,
-                        },
-                    )
+                logger.debug("Invalid stage for move command.")
+                self.status_label.setStyleSheet(
+                    "color: black; background-color: red; border: 1px solid black;"
+                )
+                self.status_label.setText("Magnet Status: Invalid stage for move command.")
         else:
             self.status_label.setStyleSheet(
                 "color: black; background-color: red; border: 1px solid black;"
             )
-            self.status_label.setText("Magnet Status: CANNOT MOVE STAGE IS PARKED")
+            self.status_label.setText("Magnet Status: Cannot move - stages are disabled.")
 
         return 0
 
     def stop_button_clicked(self, stage):
         reload(mag)
         mag_control = mag.NanoNMRMagnetMotion()
+        if getattr(self, "_mag_stop_event", None) is not None:
+            self._mag_stop_event.set()
+
+        move_procs = (
+            self.r_execute_move_button_proc,
+            self.polar_execute_move_button_proc,
+            self.azi_execute_move_button_proc,
+        )
+
+        for proc in move_procs:
+            if proc is None:
+                continue
+            is_running = getattr(proc, "is_running", None)
+            if callable(is_running):
+                try:
+                    active = bool(is_running())
+                except Exception:
+                    active = False
+            else:
+                active = bool(getattr(proc, "running", False))
+
+            if not active:
+                continue
+
+            try:
+                proc.kill()
+            except Exception:
+                stop_fn = getattr(proc, "stop", None)
+                if callable(stop_fn):
+                    try:
+                        stop_fn()
+                    except Exception:
+                        pass
 
         if stage == "zaber":
-            self.r_stop_button_proc.run(mag_control.stop_motion, stage)
+            self.r_stop_button_proc.run(
+                mag_control.stop_motion, 
+                **{
+                    "thor_azi": self.thor_azi,
+                    "thor_polar": self.thor_polar,
+                    "zaber": self.zaber,
+                    "stage": stage,
+                },
+            )
         elif stage == "thor_polar":
-            self.polar_stop_button_proc.run(mag_control.stop_motion, stage)
+            self.polar_stop_button_proc.run(
+                mag_control.stop_motion, 
+                **{
+                    "thor_azi": self.thor_azi,
+                    "thor_polar": self.thor_polar,
+                    "zaber": self.zaber,
+                    "stage": stage,
+                },
+            )
+
         elif stage == "thor_azi":
-            self.azi_stop_button_proc.run(mag_control.stop_motion, stage)
+            self.azi_stop_button_proc.run(
+                mag_control.stop_motion, 
+                **{
+                    "thor_azi": self.thor_azi,
+                    "thor_polar": self.thor_polar,
+                    "zaber": self.zaber,
+                    "stage": stage,
+                },
+            )
 
         return 0
+
+    def stop_all_button_clicked(self):
+        reload(mag)
+        mag_control = mag.NanoNMRMagnetMotion()
+        if getattr(self, "_mag_stop_event", None) is not None:
+            self._mag_stop_event.set()
+
+        move_procs = (
+            self.r_execute_move_button_proc,
+            self.polar_execute_move_button_proc,
+            self.azi_execute_move_button_proc,
+            self.all_standby_proc,
+        )
+
+        for proc in move_procs:
+            if proc is None:
+                continue
+            is_running = getattr(proc, "is_running", None)
+            if callable(is_running):
+                try:
+                    active = bool(is_running())
+                except Exception:
+                    active = False
+            else:
+                active = bool(getattr(proc, "running", False))
+
+            if not active:
+                continue
+
+            try:
+                proc.kill()
+            except Exception:
+                stop_fn = getattr(proc, "stop", None)
+                if callable(stop_fn):
+                    try:
+                        stop_fn()
+                    except Exception:
+                        pass
+
+        self.stop_all_proc.run(
+            mag_control.stop_all_motion,
+            **{
+                "thor_azi": self.thor_azi,
+                "thor_polar": self.thor_polar,
+                "zaber": self.zaber,
+            }
+        )
 
     def all_disable_clicked(self):
         reload(mag)
         mag_control = mag.NanoNMRMagnetMotion()
 
         if self.all_disable_button.text() == "DISABLE MAGNET STAGES":
-            self.all_disable_proc.run(mag_control.disable_all)
+            self.all_disable_proc.run(
+                mag_control.disable_all,
+                **{
+                    "thor_azi": self.thor_azi,
+                    "thor_polar": self.thor_polar,
+                    "zaber": self.zaber
+                }
+            )
             self.all_disable_button.setText("ENABLE MAGNET STAGES")
+            self.all_disable_button.setStyleSheet(
+                self.all_disable_button_style_active
+            )
             self.status_label.setStyleSheet(
                 "color: white; background-color: black; border: 1px solid #555555;"
             )
             self.status_label.setText("Magnet Status: STAGES DISABLED")
+            # Update enabled labels to show disabled state
+            self.r_enabled_label.setText("DISABLED")
+            self.r_enabled_label.setStyleSheet(self.enabled_label_style_inactive)
+            self.polar_enabled_label.setText("DISABLED")
+            self.polar_enabled_label.setStyleSheet(self.enabled_label_style_inactive)
+            self.azi_enabled_label.setText("DISABLED")
+            self.azi_enabled_label.setStyleSheet(self.enabled_label_style_inactive)
         else:
-            self.all_disable_proc.run(mag_control.enable_all)
+            self.all_disable_proc.run(
+                mag_control.enable_all,
+                **{
+                    "thor_azi": self.thor_azi,
+                    "thor_polar": self.thor_polar,
+                    "zaber": self.zaber
+                }
+            )
             self.all_disable_button.setText("DISABLE MAGNET STAGES")
+            self.all_disable_button.setStyleSheet(self.all_disable_button_style_inactive)
             self.status_label.setStyleSheet(
                 "color: black; background-color: white; border: 1px solid #555555;"
             )
             self.status_label.setText("Magnet Status: STAGES ENABLED")
+            # Update enabled labels to show enabled state
+            self.r_enabled_label.setText("ENABLED")
+            self.r_enabled_label.setStyleSheet(self.enabled_label_style_active)
+            self.polar_enabled_label.setText("ENABLED")
+            self.polar_enabled_label.setStyleSheet(self.enabled_label_style_active)
+            self.azi_enabled_label.setText("ENABLED")
+            self.azi_enabled_label.setStyleSheet(self.enabled_label_style_active)
 
     def all_standby_clicked(self):
         reload(mag)
         mag_control = mag.NanoNMRMagnetMotion()
+        if getattr(self, "_mag_stop_event", None) is not None:
+            self._mag_stop_event.clear()
 
         if self.all_disable_button.text() == "DISABLE MAGNET STAGES":
-            self.all_standby_proc.run(mag_control.standby_all, **{"queue": self.q})
+            self.all_standby_proc.run(
+                mag_control.standby_all, 
+                **{
+                    "thor_azi": self.thor_azi,
+                    "thor_polar": self.thor_polar,
+                    "zaber": self.zaber,
+                    "queue": self.q,
+                    "stop_event": self._mag_stop_event,
+                }
+            )
         else:
             self.status_label.setStyleSheet(
                 "color: black; background-color: red; border: 1px solid #555555;"
             )
-            self.status_label.setText("Magnet Status: CANNOT MOVE STAGE IS PARKED")
+            self.status_label.setText("Magnet Status: Cannot move to standby - stages are disabled.")
 
     def check_queue_from_mag(self):
         # queue checker to control progress bar display
@@ -1871,26 +2245,49 @@ class InstWidget(QWidget):
                 self.status_label.setStyleSheet(
                     "color: black; background-color: limegreen; border: 1px solid black;"
                 )
-                self.status_label.setText("Magnet Status: MOVEMENT COMPLETED")
+                self.status_label.setText("Magnet Status: Move completed successfully.")
 
-                self.r_label.setText(f"Step 3: R = {queueText[1][0]}")
+                self.r_label.setText(f"z = {queueText[1][0]} mm")
+                self.d_label.setText(f"d = {round(self.d_from_z(queueText[1][0]), 1)} mm")
                 self.polar_label.setText(
-                    f"Step 2: \u03b8 = {round(queueText[2], 1)}\N{DEGREE SIGN}"
+                    f"\u03b8 = {round(queueText[2], 1)}\N{DEGREE SIGN}"
                 )
                 self.azi_label.setText(
-                    f"Step 1: \u03c6 = {round(queueText[3], 1)}\N{DEGREE SIGN}"
+                    f"\u03c6 = {round(queueText[3], 1)}\N{DEGREE SIGN}"
                 )
 
-                self.r_label.setStyleSheet("color: white;")
-                self.polar_label.setStyleSheet("color: white;")
-                self.azi_label.setStyleSheet("color: white;")
+                self.b_label.setText(f"B = {round(queueText[4], 1)} G")
+
+                self.r_label.setStyleSheet(self.thor_header_style)
+                self.polar_label.setStyleSheet(self.thor_header_style)
+                self.azi_label.setStyleSheet(self.thor_header_style)
+
+            elif queueText[0] == "stopped":
+                self.status_label.setStyleSheet(
+                    "color: black; background-color: white; border: 1px solid black;"
+                )
+                self.status_label.setText("Magnet Status: Move stopped by user.")
+
+                self.r_label.setText(f"z = {queueText[1][0]} mm")
+                self.d_label.setText(f"d = {round(self.d_from_z(queueText[1][0]), 1)} mm")
+                self.polar_label.setText(
+                    f"\u03b8 = {round(queueText[2], 1)}\N{DEGREE SIGN}"
+                )
+                self.azi_label.setText(
+                    f"\u03c6 = {round(queueText[3], 1)}\N{DEGREE SIGN}"
+                )
+                self.b_label.setText(f"B = --- G")
+
+                self.r_label.setStyleSheet(self.thor_header_style)
+                self.polar_label.setStyleSheet(self.thor_header_style)
+                self.azi_label.setStyleSheet(self.thor_header_style)
 
             elif queueText[0] == "start standby":
                 self.status_label.setStyleSheet(
                     "color: black; background-color: gold; border: 1px solid black;"
                 )
                 self.status_label.setText(
-                    "Magnet Status: MOVING TO STANDBY POSITION..."
+                    "Magnet Status: Moving to standby position..."
                 )
 
             elif queueText[0] == "in motion to standby":
@@ -1898,21 +2295,30 @@ class InstWidget(QWidget):
                     "color: black; background-color: gold; border: 1px solid black;"
                 )
                 self.status_label.setText(
-                    "Magnet Status: MOVING TO STANDBY POSITION..."
+                    "Magnet Status: Moving to standby position..."
                 )
 
-                self.r_label.setText(f"Step 3: R = {queueText[1][0]}")
+                self.r_label.setText(f"z = {queueText[1][0]} mm")
+                self.d_label.setText(f"d = {round(self.d_from_z(queueText[1][0]), 1)} mm")
                 self.polar_label.setText(
-                    f"Step 2: \u03b8 = {round(queueText[2], 1)}\N{DEGREE SIGN}"
+                    f"\u03b8 = {round(queueText[2], 1)}\N{DEGREE SIGN}"
                 )
                 self.azi_label.setText(
-                    f"Step 1: \u03c6 = {round(queueText[3], 1)}\N{DEGREE SIGN}"
+                    f"\u03c6 = {round(queueText[3], 1)}\N{DEGREE SIGN}"
                 )
 
                 # Change color to yellow while moving
-                self.r_label.setStyleSheet("color: yellow;")
-                self.polar_label.setStyleSheet("color: yellow;")
-                self.azi_label.setStyleSheet("color: yellow;")
+                self.r_label.setStyleSheet(self.thor_header_motion_style)
+                self.polar_label.setStyleSheet(self.thor_header_motion_style)
+                self.azi_label.setStyleSheet(self.thor_header_motion_style)
+
+            elif queueText[0] == "unsafe z move":
+                self.status_label.setStyleSheet(
+                    "color: black; background-color: red; border: 1px solid black;"
+                )
+                self.status_label.setText(
+                    f"Magnet Status: {queueText[7]}"
+                )
 
             elif queueText[0] == "start z move":
                 self.status_label.setStyleSheet(
@@ -1921,31 +2327,50 @@ class InstWidget(QWidget):
 
                 if queueText[6] is True:
                     self.status_label.setText(
-                        f"Magnet Status: MOVING {queueText[4]} TO {queueText[5]}..."
+                        f"Magnet Status: {queueText[7]}"
                     )
                 else:
                     self.status_label.setText(
-                        f"Magnet Status: MOVING {queueText[4]} BY {queueText[5]}..."
+                        f"Magnet Status: {queueText[7]}"
                     )
 
-                self.r_label.setText(f"Step 3: R = {queueText[1][0]}")
-                self.r_label.setStyleSheet("color: yellow;")
-                self.polar_label.setStyleSheet("color: white;")
-                self.azi_label.setStyleSheet("color: white;")
+                self.r_label.setText(f"z = {queueText[1][0]} mm")
+                self.d_label.setText(f"d = {round(self.d_from_z(queueText[1][0]), 1)} mm")
+                self.r_label.setStyleSheet(self.thor_header_motion_style)
+                self.polar_label.setStyleSheet(self.thor_header_style)
+                self.azi_label.setStyleSheet(self.thor_header_style)
+
+            elif queueText[0] == "unsafe rotation move":
+                self.status_label.setStyleSheet(
+                    "color: black; background-color: red; border: 1px solid black;"
+                )
+                self.status_label.setText(
+                    f"Magnet Status: {queueText[7]}"
+                )
 
             elif queueText[0] == "start rotation move":
                 self.status_label.setStyleSheet(
                     "color: black; background-color: gold; border: 1px solid black;"
                 )
 
-                if queueText[6] is True:
-                    self.status_label.setText(
-                        f"Magnet Status: MOVING {queueText[4]} TO {queueText[5]}\N{DEGREE SIGN} ..."
-                    )
+                if queueText[4] == "thor_polar":
+                    if queueText[6] is True:
+                        self.status_label.setText(
+                            f"Magnet Status: {queueText[7]}"
+                        )
+                    else:
+                        self.status_label.setText(
+                            f"Magnet Status: {queueText[7]}"
+                        )
                 else:
-                    self.status_label.setText(
-                        f"Magnet Status: MOVING {queueText[4]} BY {queueText[5]}\N{DEGREE SIGN} ..."
-                    )
+                    if queueText[6] is True:
+                        self.status_label.setText(
+                            f"Magnet Status: {queueText[7]}"
+                        )
+                    else:
+                        self.status_label.setText(
+                            f"Magnet Status: {queueText[7]}"
+                        )
 
             elif queueText[0] == "in rotation motion to target":
                 self.status_label.setStyleSheet(
@@ -1955,46 +2380,46 @@ class InstWidget(QWidget):
                 if queueText[4] == "thor_polar":
                     if queueText[6] is True:
                         self.status_label.setText(
-                            f"Magnet Status: MOVING \u03b8 TO {queueText[5]}\N{DEGREE SIGN} ..."
+                            f"Magnet Status: {queueText[7]} "
                         )
                     else:
                         self.status_label.setText(
-                            f"Magnet Status: MOVING \u03b8 BY {queueText[5]}\N{DEGREE SIGN} ..."
+                            f"Magnet Status: {queueText[7]}"
                         )
 
                     self.polar_label.setText(
-                        f"Step 2: \u03b8 = {round(queueText[2], 1)}\N{DEGREE SIGN}"
+                        f"\u03b8 = {round(queueText[2], 1)}\N{DEGREE SIGN}"
                     )
-                    self.r_label.setStyleSheet("color: white;")
-                    self.polar_label.setStyleSheet("color: yellow;")
-                    self.azi_label.setStyleSheet("color: white;")
+                    self.r_label.setStyleSheet(self.thor_header_style)
+                    self.polar_label.setStyleSheet(self.thor_header_motion_style)
+                    self.azi_label.setStyleSheet(self.thor_header_style)
 
-                elif queueText[4] == "thor_azi":
+                else:
                     if queueText[6] is True:
                         self.status_label.setText(
-                            f"Magnet Status: MOVING \u03c6 TO {queueText[5]}\N{DEGREE SIGN} ..."
+                            f"Magnet Status: Moving \u03c6 to {queueText[5]}\N{DEGREE SIGN} ..."
                         )
                     else:
                         self.status_label.setText(
-                            f"Magnet Status: MOVING \u03c6 BY {queueText[5]}\N{DEGREE SIGN} ..."
+                            f"Magnet Status: Moving \u03c6 by {queueText[5]}\N{DEGREE SIGN} ..."
                         )
 
                     self.azi_label.setText(
-                        f"Step 1: \u03c6 = {round(queueText[3], 1)}\N{DEGREE SIGN}"
+                        f"\u03c6 = {round(queueText[3], 1)}\N{DEGREE SIGN}"
                     )
-                    self.r_label.setStyleSheet("color: white;")
-                    self.polar_label.setStyleSheet("color: white;")
-                    self.azi_label.setStyleSheet("color: yellow;")
+                    self.r_label.setStyleSheet(self.thor_header_style)
+                    self.polar_label.setStyleSheet(self.thor_header_style)
+                    self.azi_label.setStyleSheet(self.thor_header_motion_style)
 
             else:
                 self.status_label.setStyleSheet(
                     "color: black; background-color: gold; border: 1px solid black;"
                 )
-                self.status_label.setText("Magnet Status: MOVEMENT IN PROGRESS...")
+                self.status_label.setText("Magnet Status: Move in progress...")
 
-                self.r_label.setStyleSheet("color: white;")
-                self.polar_label.setStyleSheet("color: white;")
-                self.azi_label.setStyleSheet("color: white;")
+                self.r_label.setStyleSheet(self.thor_header_style)
+                self.polar_label.setStyleSheet(self.thor_header_style)
+                self.azi_label.setStyleSheet(self.thor_header_style)
 
         self.updateTimer.start(self.QUEUE_CHECK_TIME)
 
