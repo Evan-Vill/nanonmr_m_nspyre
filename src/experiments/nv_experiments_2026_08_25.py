@@ -9,7 +9,7 @@ Added lifecycle management via the @managed_experiment decorator, which standard
 the setup and teardown of instruments, as well as error handling and status reporting.
 
 Author: Evan Villafranca
-Updated: 2026-03-23
+Updated: 2026-08-25
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from nspyre import (
 )
 from pulsestreamer import NextAction, PulseStreamer, When
 from saveUtils import flexSave
-import nv_dataclasses_2026_03_05 as nvcfg
+import nv_dataclasses_2026_08_28 as nvcfg
 # import nv_data_fitting_2026_03_24 as nvfit
 
 _logger = logging.getLogger(__name__)
@@ -50,7 +50,7 @@ SUBSEQ_COUNT = {
     "Pulsed ODMR RF": 4,
     "T2 RF": 4,
     "Nitrogen T1": 2,
-    "QLE XY8": 2,
+    "QLE T2 XY8": 2,
     "QLE Corr Spec": 2,
     "Cnot NE time": 2,
 }
@@ -214,6 +214,15 @@ class SpinMeasurements:
         """Return signal generator frequency & IQ phase values
         
         Assigns signal generator frequency based on sideband option and pulse phase
+
+        Args:
+            opt (str): The sideband option ('Upper', 'Lower', or 'Both').
+            nv_freq (float): The NV frequency.
+            side_freq (float): The sideband frequency.
+            pulse_axis (str): The axis of the pulse ('x' or 'y').
+
+        Returns:
+            tuple[float, list[float]]: A tuple containing the signal generator frequency and the IQ phase values.
         """
         match pulse_axis:
             case 'y':
@@ -236,15 +245,22 @@ class SpinMeasurements:
     
     @staticmethod
     def _build_pi_times(pi_s: float) -> tuple[list[float], list[float]]:
-        # returns ns lists like your current code expects
+        """Return pi and pi/2 times in ns for HDAWG pulse generation.
+        
+        Args:
+            pi_s (float): The duration of a pi pulse in seconds.
+
+        Returns:
+            tuple[list[float], list[float]]: A tuple containing the pi and pi/2 times in ns.
+        """
         pi = [pi_s * 1e9, pi_s * 1e9]
         pi_half = [0.5 * pi_s * 1e9, 0.5 * pi_s * 1e9]
         return pi, pi_half
 
     @staticmethod
-    def _configure_sig_gen_iq(sig_gen, *, carrier_freq: float, rf_power: float) -> None:
+    def _configure_sig_gen_iq(sig_gen, *, carrier_freq: float, mw_power: float) -> None:
         sig_gen.set_frequency(carrier_freq)
-        sig_gen.set_rf_amplitude(rf_power)
+        sig_gen.set_rf_amplitude(mw_power)
         sig_gen.set_mod_type(7)            # QAM
         sig_gen.set_mod_subtype(1)         # no constellation mapping
         sig_gen.set_mod_function("IQ", 5)  # external modulation
@@ -327,7 +343,7 @@ class SpinMeasurements:
         """
         n = SUBSEQ_COUNT.get(exp_type, 2)
 
-        # Normalize input into a list of channels
+        # Determine if input is single channel or dual channel
         is_multi_channel = (
             isinstance(array, (tuple, list))
             and len(array) == 2
@@ -335,7 +351,7 @@ class SpinMeasurements:
         )
         channels = list(array) if is_multi_channel else [array]
 
-        out_channels = []
+        out_channels = [] # list of lists to hold averaged subsequence data for each channel
 
         for ch in channels:
             # strip units, convert to ndarray
@@ -345,28 +361,29 @@ class SpinMeasurements:
             if arr.ndim == 3 and arr.shape[-1] == 1:
                 arr = arr[..., 0]
     
-            # if waveform data, reduce each segment to one scalar
+            # average over digitizer samples (segment size) if 2D, or raise error if not 1D or 2D
             if arr.ndim == 2:
                 arr = arr.mean(axis=1)
             elif arr.ndim != 1:
                 raise ValueError(f"Expected 1D or 2D input per channel, got shape {arr.shape}")
 
-            arr = arr.ravel() # dim (n * runs * pts,)
+            arr = arr.ravel() # dim (n * runs * pts,) after averaging over digitizer samples
 
-            block = n * pts
+            block = n * pts # define block as number of subsequences * number of points per run
             size = arr.size
 
+            # check that the total number of data entries is divisible by n*pts
             if size % block != 0:
                 raise ValueError(
                     f"Input length {size} not divisible by n*pts={block} "
                     f"(n={n}, pts={pts})"
                 )
 
-            runs = size // block
+            runs = size // block # compute number of runs in the data
 
-            # Shape: (runs*pts, n)
-            per_point = arr.reshape(runs * pts, n)
+            per_point = arr.reshape(runs * pts, n) # dim (runs * pts, n) where n = number of subsequences
 
+            # average over runs for each subsequence and point, producing a list of averaged subsequences
             ch_out = []
             for j in range(n):
                 avg = per_point[:, j].reshape(runs, pts).mean(axis=0) # dim (pts,)
@@ -399,6 +416,7 @@ class SpinMeasurements:
 
         return traces
 
+    # TODO: add new QLE sequences here
     def get_plot_metadata(self, exp_type: str) -> dict:
         """Get plot metadata for the given experiment type."""
         metadata = {
@@ -1108,7 +1126,7 @@ class SpinMeasurements:
         mod_freqs = np.flip(np.linspace(0, max_sideband_freq, cfg.num_pts))
         real_freqs = sig_gen_freq - mod_freqs
         
-        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, rf_power=cfg.rf_power) # configure signal generator for NV drive
+        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, mw_power=cfg.mw_power) # configure signal generator for NV drive
             
         ### --- Default fit parameters for live fitting --- ###
         fit_value, fit_error = [], []
@@ -1348,7 +1366,7 @@ class SpinMeasurements:
             
             # configure signal generator for NV drive
             sig_gen.set_frequency(sig_gen_freq) # set carrier frequency
-            sig_gen.set_rf_amplitude(cfg.rf_power) # set MW power
+            sig_gen.set_rf_amplitude(cfg.mw_power) # set MW power
             sig_gen.set_mod_type(7) # quadrature amplitude modulation
             sig_gen.set_mod_subtype(1) # no constellation mapping
             sig_gen.set_mod_function('IQ', 5) # external modulation
@@ -1580,7 +1598,7 @@ class SpinMeasurements:
             cfg.sideband, cfg.freq, cfg.sideband_freq, cfg.pulse_axis
         )
 
-        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, rf_power=cfg.rf_power)
+        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, mw_power=cfg.mw_power) # configure signal generator for NV drive
     
         ### --- Default fit parameters for live fitting --- ###
         fit_value, fit_error = [], []
@@ -1766,6 +1784,313 @@ class SpinMeasurements:
             start_time=exp_start_time,
             total_iters=cfg.iters,
             iters_completed=iters_completed,
+            exception=exception_type if failed else None,
+        ))
+
+    @managed_experiment(token_prefix="RABI", dataset_key="dataset")
+    def rabi_power_calibration_scan(self, *, mgr, data, pl_data, token, **kwargs):
+        """Run a Rabi sweep at each requested MW power."""
+        cfg = nvcfg.PowerCalibrationScanCfg(**kwargs)
+        pi_times_dataset = "rabi power calibration pi times"
+
+        ### --- Devices --- ###
+        laser_shutter = mgr.laser_shutter
+        daq = mgr.daq
+        sig_gen = mgr.sg
+        ps = mgr.ps
+        hdawg = mgr.awg
+
+        ### --- Default parameter array for sweep --- ###
+        powers = np.linspace(cfg.power_start, cfg.power_stop, cfg.power_num_pts, dtype=float)
+        print(f"Rabi power calibration sweep over powers: {powers}")
+        if powers.size < 1:
+            raise ValueError("power_num_pts must be at least 1")
+
+        mw_times = np.linspace(cfg.start, cfg.stop, cfg.num_pts)
+        x_axis = mw_times * 1e9
+
+        ### --- Define NV drive parameters --- ###
+        sig_gen_freq, iq_phases = self.choose_sideband(
+            cfg.sideband, cfg.freq, cfg.sideband_freq, cfg.pulse_axis
+        )
+
+        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, rf_power=cfg.rf_power)
+
+        ### --- Default fit parameters for live fitting --- ###
+        fit_value, fit_error = [], []
+        fit_units = []
+        fit_x = mw_times.copy()
+        fit_y = np.ones(len(fit_x))
+        pi_times = np.full(len(powers), 0, dtype=float) # to store the extracted pi times for each power step
+        
+        ### --- Set up pulse streamer and digitizer for one Rabi curve --- ###
+        sequence = ps.Rabi_Power_Calibration(cfg.laser_init * 1e9, mw_times * 1e9, cfg.laser_readout * 1e9)
+        dig_cfg = self.digitizer_configure(
+            exp_type="Rabi",
+            num_pts=powers.size*cfg.num_pts,
+            iters=1,
+            segment_size=cfg.segment_size,
+            sampling_freq=cfg.dig_sampling_freq,
+            dig_amplitude=cfg.dig_amplitude,
+            read_channel=cfg.read_channel,
+            both_channels=cfg.both_channels,
+            coupling=cfg.dig_coupling,
+            termination=cfg.dig_termination,
+            pretrig_size=cfg.pretrig_size,
+            dig_timeout=cfg.dig_timeout,
+            runs=cfg.runs,
+        )
+
+        ### --- Upload AWG sequence --- ###
+        try: # TODO: add extra parameters that are necessary with proper names
+            hdawg.set_sequence(**{
+                "seq": "Rabi Power Calibration",
+                "i_offset": cfg.i_offset,
+                "q_offset": cfg.q_offset,
+                "rabi_powers": powers,
+                "sideband_freq": cfg.sideband_freq,
+                "iq_phases": iq_phases,
+                "pi_pulses": mw_times,
+                "num_pts": cfg.num_pts,
+                "runs": cfg.runs,
+            })   
+        except Exception as e:
+            self.queue_from_exp.put_nowait(self.build_status_msg(
+                status="failed",
+                percent_completed=0,
+                fit_value=fit_value,
+                fit_error=fit_error,
+                fit_units=fit_units,
+                start_time=time.perf_counter(),
+                total_iters=cfg.iters,
+                iters_completed=0,
+                exception=_format_exception_msg(e),
+            ))
+            return
+        
+        def power_key(index):
+            return f"power_{index:03d}"
+
+        power_map = {
+            power_key(index): float(power)
+            for index, power in enumerate(powers)
+        }
+
+        subseq_sweeps = {}
+        subseq_2_sweeps = {} if cfg.both_channels else None
+        for key in power_map:
+            subseq_sweeps[f"{key}_signal"] = StreamingList()
+            subseq_sweeps[f"{key}_background"] = StreamingList()
+            if cfg.both_channels:
+                subseq_2_sweeps[f"{key}_signal_ch2"] = StreamingList()
+                subseq_2_sweeps[f"{key}_background_ch2"] = StreamingList()
+
+        pi_time_sweeps = StreamingList()
+
+        self.dig.assign_param(dig_cfg) # upload digitizer parameters for experiment
+        # laser.set_diode_current_realtime(cfg.laser_power) # set laser power
+
+        ### --- Initialize experiment state variables --- ###
+        stopped = False
+        failed = False
+        exception_type = None
+        iters_completed = 0
+        percent_completed = 0
+        power_steps_completed = 0
+        total_power_steps = cfg.iters * len(powers)
+        exp_start_time = time.perf_counter()
+
+        metadata = self.get_plot_metadata("Rabi")
+        if not metadata:
+            raise ValueError("No metadata for exp_type Rabi")
+
+        def append_trace(container, y_data):
+            container.append(np.stack([x_axis, np.asarray(y_data, dtype=float)]))
+            container.updated_item(-1)
+
+        def push_rabi_data(current_power_key=None, current_power=None, current_power_index=None):
+            datasets = {
+                "x_fit": fit_x * 1e9,
+                "y_fit": fit_y,
+                "fit_value": fit_value,
+                "fit_error": fit_error,
+            }
+            datasets.update(subseq_sweeps)
+            if cfg.both_channels:
+                datasets.update(subseq_2_sweeps)
+
+            current_power_iters_completed = None
+            if current_power_key is not None:
+                current_power_iters_completed = len(subseq_sweeps[f"{current_power_key}_signal"])
+
+            data.push({
+                "params": {
+                    "kwargs": kwargs,
+                    "iters_completed": iters_completed,
+                    "power_steps_completed": power_steps_completed,
+                    "current_power_index": current_power_index,
+                    "current_power_key": current_power_key,
+                    "current_power": None if current_power is None else float(current_power),
+                    "current_power_iters_completed": current_power_iters_completed,
+                    "pi_times_dataset": pi_times_dataset,
+                    "power_map": power_map,
+                    "elapsed": time.perf_counter() - exp_start_time,
+                },
+                "title": "Rabi Power Calibration",
+                "xlabel": metadata['xlabel'],
+                "ylabel": metadata['ylabel'],
+                "datasets": datasets,
+            })
+
+        def push_pi_times_data():
+            pi_data.push({
+                "params": {
+                    "kwargs": kwargs,
+                    "iters_completed": iters_completed,
+                    "pi_times_iters_completed": len(pi_time_sweeps),
+                    "rabi_dataset": pi_times_dataset,
+                    "power_map": power_map,
+                    "elapsed": time.perf_counter() - exp_start_time,
+                },
+                "title": "Rabi Power Calibration Pi Times",
+                "xlabel": "MW Power (V)",
+                "ylabel": "Pi Pulse Time (ns)",
+                "datasets": {
+                    "pi_times": pi_time_sweeps,
+                },
+            })  
+
+        ### --- Open laser shutter and emit MW for NV drive --- ###
+        with DataSource(pi_times_dataset) as pi_data, self._shutter_open(laser_shutter, daq, cfg.detector), _rf_on(sig_gen):
+            try:
+                ps.set_soft_trigger() # set pulsestreamer to start on software trigger & run infinitely
+                ps.stream(sequence, PulseStreamer.REPEAT_INFINITELY, owner=token) # set up sequence for streaming
+                self.dig.config() # start digitizer --> waits for trigger from pulse sequence
+                self.dig.start_buffer() # start digitizer (enable trigger)  
+                ps.start_now(owner=token) # start pulse sequence
+            except Exception as e:
+                self.queue_from_exp.put_nowait(self.build_status_msg(
+                    status="failed",
+                    percent_completed=0,
+                    fit_value=fit_value,
+                    fit_error=fit_error,
+                    fit_units=fit_units,
+                    start_time=time.perf_counter(),
+                    total_iters=cfg.iters,
+                    iters_completed=0,
+                    exception=_format_exception_msg(e),
+                ))
+                return
+
+            ### --- Main experiment loop --- ###
+            for i in range(cfg.iters):
+                if experiment_widget_process_queue(self.queue_to_exp) == "stop":
+                    stopped = True
+                    iters_completed = i
+                    percent_completed = int(100 * power_steps_completed / total_power_steps)
+                    break
+
+                for j, power in enumerate(powers):
+                    if experiment_widget_process_queue(self.queue_to_exp) == "stop":
+                        stopped = True
+                        break
+
+                    key = power_key(j)
+
+                    try:
+                        result_raw = self.dig.acquire()
+                        if result_raw is None:
+                            _logger.warning("No digitizer data returned for %s (power %.6g)", key, power)
+                            power_steps_completed += 1
+                            percent_completed = int(100 * power_steps_completed / total_power_steps)
+                            push_rabi_data(key, power, j)
+                            self.queue_from_exp.put_nowait(self.build_status_msg(
+                                status="in progress",
+                                percent_completed=percent_completed,
+                                fit_value=fit_value,
+                                fit_error=fit_error,
+                                fit_units=fit_units,
+                                start_time=exp_start_time,
+                                total_iters=total_power_steps,
+                                iters_completed=power_steps_completed,
+                            ))
+                            continue
+
+                        parsed = self.parse_analog_math(result_raw, "Rabi", cfg.num_pts)
+                        if cfg.both_channels:
+                            ch0, ch1 = parsed
+                            signal, background = ch0
+                            signal_ch2, background_ch2 = ch1
+                            append_trace(subseq_2_sweeps[f"{key}_signal_ch2"], signal_ch2)
+                            append_trace(subseq_2_sweeps[f"{key}_background_ch2"], background_ch2)
+                        else:
+                            signal, background = parsed
+
+                        append_trace(subseq_sweeps[f"{key}_signal"], signal)
+                        append_trace(subseq_sweeps[f"{key}_background"], background)
+
+                        power_steps_completed += 1
+                        percent_completed = int(100 * power_steps_completed / total_power_steps)
+
+                        # Fit the data for this power step
+                        with warnings.catch_warnings():
+                            warnings.simplefilter("error", OptimizeWarning)
+                            try:
+                                fit_value, fit_error, fit_x, fit_y, fit_units = self.fit_data(
+                                    "Decaying Cos.",
+                                    "rabi",
+                                    subseq_sweeps[f"{key}_signal"],
+                                    subseq_sweeps[f"{key}_background"],
+                                    *cfg.fit_params,
+                                )
+                            except (RuntimeError, OptimizeWarning, ValueError) as e:
+                                _logger.warning(f"For {cfg.dataset} measurement at {key}, {e}")    
+
+                        pi_times[j] = fit_value[2] if fit_value else 0  # Assuming the pi time is the third parameter in the fit
+                        pi_time_sweeps.append(np.stack([powers, pi_times]))
+                        pi_time_sweeps.updated_item(-1)  
+
+                        push_rabi_data(key, power, j)
+                        push_pi_times_data()
+
+                        self.queue_from_exp.put_nowait(self.build_status_msg(
+                            status="in progress",
+                            percent_completed=percent_completed,
+                            fit_value=fit_value,
+                            fit_error=fit_error,
+                            fit_units=fit_units,
+                            start_time=exp_start_time,
+                            total_iters=total_power_steps,
+                            iters_completed=power_steps_completed,
+                        ))
+                    except Exception as e:
+                        failed = True
+                        exception_type = _format_exception_msg(e)
+                        percent_completed = int(100 * power_steps_completed / total_power_steps)
+                        break
+
+                if stopped or failed:
+                    break
+
+                iters_completed = i + 1
+                
+        ### --- Experiment complete: final save and status update --- ###
+        if not stopped and not failed:
+            iters_completed, percent_completed = cfg.iters, 100
+
+        if kwargs.get("save", False):
+            run_save(cfg.dataset, cfg.filename, [cfg.directory], file_format=cfg.file_format)
+
+        status = "failed" if failed else ("stopped" if stopped else "complete")
+        self.queue_from_exp.put_nowait(self.build_status_msg(
+            status=status,
+            percent_completed=int(percent_completed),
+            fit_value=fit_value,
+            fit_error=fit_error,
+            fit_units=fit_units,
+            start_time=exp_start_time,
+            total_iters=total_power_steps,
+            iters_completed=power_steps_completed,
             exception=exception_type if failed else None,
         ))
 
@@ -1967,7 +2292,7 @@ class SpinMeasurements:
                         rabi_result["fit_units"] = fit_units
                     except:
                         pass
-                     
+
             raw_rabi_data.append(iteration_rabi_data)
             calibration_curve = np.stack([
                         powers,
@@ -2031,7 +2356,7 @@ class SpinMeasurements:
         mod_freqs = np.flip(np.linspace(0, max_sideband_freq, cfg.num_pts)) # define parameter array that will be swept over in experiment & shuffle
         real_freqs = sig_gen_freq - mod_freqs
 
-        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, rf_power=cfg.rf_power) # configure signal generator for NV drive
+        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, mw_power=cfg.mw_power) # configure signal generator for NV drive
             
         ### --- Default fit parameters for live fitting --- ###
         fit_value, fit_error = [], []
@@ -2244,7 +2569,7 @@ class SpinMeasurements:
         mod_freqs = np.flip(np.linspace(0, max_sideband_freq, cfg.num_pts)) # define parameter array that will be swept over in experiment & shuffle
         real_freqs = sig_gen_freq - mod_freqs
 
-        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, rf_power=cfg.rf_power) # configure signal generator for NV drive
+        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, mw_power=cfg.mw_power) # configure signal generator for NV drive
           
         ### --- Default fit parameters for live fitting --- ###
         fit_value = None
@@ -2679,7 +3004,7 @@ class SpinMeasurements:
         )
         pi_pulse = cfg.pi*1e9 # [ns] units for pulse streamer
         
-        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, rf_power=cfg.rf_power) # configure signal generator for NV drive
+        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, mw_power=cfg.mw_power) # configure signal generator for NV drive
 
         ### --- Default fit parameters for live fitting --- ###
         fit_value, fit_error = [], []
@@ -3060,7 +3385,6 @@ class SpinMeasurements:
             exception=exception_type,
         ))
 
-
     @managed_experiment(token_prefix="T2", dataset_key="dataset")
     def T2_scan(self, *, mgr, data, pl_data, token, **kwargs):
         """Run a T2 sweep over a set of precession time intervals."""
@@ -3089,7 +3413,7 @@ class SpinMeasurements:
             pi_half.append(cfg.pi*1e9/2)
             pi.append(cfg.pi*1e9)
         
-        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, rf_power=cfg.rf_power) # configure signal generator for NV drive
+        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, mw_power=cfg.mw_power) # configure signal generator for NV drive
 
         ### --- Default fit parameters for live fitting --- ###
         fit_value, fit_error = [], []
@@ -3366,7 +3690,7 @@ class SpinMeasurements:
             pi_half.append(cfg.pi*1e9/2)
             pi.append(cfg.pi*1e9)
         
-        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, rf_power=cfg.rf_power) # configure signal generator for NV drive
+        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, mw_power=cfg.mw_power) # configure signal generator for NV drive
 
         ### --- Default fit parameters for live fitting --- ###
         fit_value, fit_error = [], []
@@ -3585,7 +3909,7 @@ class SpinMeasurements:
         ))
 
     @managed_experiment(token_prefix="QLEXY8", dataset_key="dataset")
-    def qle_xy8_scan(self, *, mgr, data, pl_data, token, **kwargs):
+    def QLE_XY8_scan(self, *, mgr, data, pl_data, token, **kwargs):
         cfg = nvcfg.QLEXY8ScanCfg(**kwargs)
 
         laser_shutter = mgr.laser_shutter
@@ -3626,7 +3950,7 @@ class SpinMeasurements:
         )
 
         hdawg.set_sequence(
-            seq="QLE XY8",
+            seq="QLE T2 XY8",
             i_offset=cfg.i_offset,
             q_offset=cfg.q_offset,
             sideband_power=cfg.sideband_power,
@@ -3652,7 +3976,7 @@ class SpinMeasurements:
         fit_y = np.ones(cfg.num_pts)
 
         dig_cfg = self.digitizer_configure(
-            exp_type="QLE XY8",
+            exp_type="QLE T2 XY8",
             num_pts=cfg.num_pts,
             iters=cfg.iters,
             segment_size=cfg.segment_size,
@@ -3723,7 +4047,7 @@ class SpinMeasurements:
                 try:
                     self.acquire_data(
                         cfg=cfg,
-                        exp_type="QLE XY8",
+                        exp_type="QLE T2 XY8",
                         x_data=tau_times * 1e6,
                         data=data,
                         fit_x=fit_x * 1e6,
@@ -3776,7 +4100,6 @@ class SpinMeasurements:
             exception=exception_type,
         ))
         
-
     @managed_experiment(token_prefix="DQ", dataset_key="dataset")
     def DQ_scan(self, *, mgr, data, pl_data, token, **kwargs):
         """Run a DQ sweep over a set of precession time intervals."""
@@ -3808,8 +4131,8 @@ class SpinMeasurements:
         pi_pulse_minus = cfg.pi_minus*1e9 # [ns] units for pulse streamer
         pi_pulse_plus = cfg.pi_plus*1e9 # [ns] units for pulse streamer
 
-        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, rf_power=cfg.rf_power) # configure signal generator for NV drive
-
+        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, mw_power=cfg.mw_power) # configure signal generator for NV drive
+        
         ### --- Default fit parameters for live fitting --- ###
         fit_value, fit_error = [], []
         fit_units = []
@@ -4025,7 +4348,7 @@ class SpinMeasurements:
         sig_gen_freq, iq_phases = self.choose_sideband(cfg.sideband, cfg.freq, cfg.sideband_freq)
         pi, pi_half = self._build_pi_times(cfg.pi)
 
-        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, rf_power=cfg.rf_power)
+        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, mw_power=cfg.mw_power) # configure signal generator for NV drive
 
         ### --- Default fit parameters for live fitting --- ###
         fit_value: list[float] = []
@@ -4277,7 +4600,7 @@ class SpinMeasurements:
             pi_half.append(cfg.pi * 1e9 / 2)
             pi.append(cfg.pi * 1e9)
         
-        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, rf_power=cfg.rf_power) # configure signal generator for NV drive
+        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, mw_power=cfg.mw_power) # configure signal generator for NV drive
 
         ### --- Default fit parameters for live fitting --- ###
         fit_value, fit_error = [], []
@@ -4515,7 +4838,7 @@ class SpinMeasurements:
             pi_half.append(cfg.pi*1e9/2)
             pi.append(cfg.pi*1e9)
         
-        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, rf_power=cfg.rf_power) # configure signal generator for NV drive
+        self._configure_sig_gen_iq(sig_gen, carrier_freq=sig_gen_freq, mw_power=cfg.mw_power) # configure signal generator for NV drive
 
         ### --- Define fit parameters for live fitting --- ###
         fit_value, fit_error = [], []
@@ -6768,9 +7091,8 @@ class SpinMeasurements:
                     exception=exception_type if failed else None,
                 ))                
     
-
     @managed_experiment(token_prefix="QLECORRSPEC", dataset_key="dataset")
-    def qle_corr_spec_scan(self, *, mgr, data, pl_data, token, **kwargs):
+    def QLE_Corr_Spec_scan(self, *, mgr, data, pl_data, token, **kwargs):
         cfg = nvcfg.QLECorrSpecScanCfg(**kwargs)
 
         laser_shutter = mgr.laser_shutter
@@ -6940,9 +7262,8 @@ class SpinMeasurements:
             exception=exception_type,
         ))
         
-
     @managed_experiment(token_prefix="CNOTNE", dataset_key="dataset")
-    def cnot_ne_time_scan(self, *, mgr, data, pl_data, token, **kwargs):
+    def CNOT_NE_time_scan(self, *, mgr, data, pl_data, token, **kwargs):
         cfg = nvcfg.CnotNETimesCfg(**kwargs)
 
         laser_shutter = mgr.laser_shutter
@@ -7629,9 +7950,3 @@ class SpinMeasurements:
     # def __exit__(self):
     #     """Perform experiment teardown."""
     #     _logger.info('Destroyed SpinMeasurements instance.')
-
-
-
-
-
-
