@@ -31,9 +31,14 @@ with InstrumentServer() as local_inserv:
                      class_name = 'SG396',
                      args = ['TCPIP::10.135.70.136::inst0::INSTR'])
 
-    local_inserv.add(name = 'filter_wheel', 
-                     class_path = _HERE / 'fw102c_driver_current.py', 
-                     class_name = 'FilterWheel')
+    # local_inserv.add(name = 'hwp',
+    #                  class_path = _HERE / 'k10cr2_driver.py',
+    #                  class_name = 'K10CR2',
+    #                  args = ['55543994'])
+
+    # local_inserv.add(name = 'filter_wheel', 
+    #                  class_path = _HERE / 'fw102c_driver_current.py', 
+    #                  class_name = 'FilterWheel')
                          
     # local_inserv.add(name = 'laser', 
     #                  class_path = _HERE / 'laser_driver_2026_02_14.py', 
@@ -45,13 +50,18 @@ with InstrumentServer() as local_inserv:
                      class_name = 'LaserShutter',
                      args = ['68800950'])
     
+    # local_inserv.add(name = 'bpd_nd_filter',
+    #                  class_path = _HERE / 'kdc101_driver.py',
+    #                  class_name = 'KDC101',
+    #                  args = ['27273945'])
+
     local_inserv.add(name = 'awg', 
-                     class_path = _HERE / 'hdawg_driver_2026_03_09.py', 
+                     class_path = _HERE / 'hdawg_driver_2026_07_13.py', 
                      class_name = 'HDAWG',
                      args = ['dev8181', '127.0.0.1', 8004])
     
     local_inserv.add(name = 'ps',
-                     class_path = _HERE / 'ps_driver_2026_03_09.py',
+                     class_path = _HERE / 'ps_driver_2026_06_25.py',
                      class_name = 'Pulses')
     
     local_inserv.add(name = 'daq',
