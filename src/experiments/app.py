@@ -18,9 +18,11 @@ from multiprocessing import Queue
 # in order for dynamic reloading of code to work, you must pass the specifc
 # module containing your class to MainWidgetItem, since the python reload()
 # function does not recursively reload modules
-import gui_all_instruments_2026_03_25
-import gui_experiments_2026_03_20
+import gui_all_instruments_2026_06_25
+import gui_experiments_2026_06_25
 import gui_calculations_2026_05_25
+import gui_sg396_control_2026_06_26
+import data_fitting
 
 from drivers.insmgr import MyInstrumentManager
 
@@ -46,13 +48,19 @@ def main():
         main_widget = MainWidget(
             {
                 'Instruments': MainWidgetItem(
-                    gui_all_instruments_2026_03_25, 
+                    gui_all_instruments_2026_06_25, 
                     'InstWidget', 
                     args=[status_queue],
                     stretch = (1, 1),
                 ),
+                # 'SRS SG396': MainWidgetItem(
+                #     gui_sg396_control_2026_06_26, 
+                #     'SG396Widget', 
+                #     args=[status_queue],
+                #     stretch = (1, 1),
+                # ),
                 'Experiments': MainWidgetItem(
-                    gui_experiments_2026_03_20, 
+                    gui_experiments_2026_06_25, 
                     'ExpWidget', 
                     args=[status_queue],
                     stretch = (1, 1),
@@ -60,11 +68,12 @@ def main():
                 # 'Subsystems': MainWidgetItem(nspyre.gui.widgets.subsystem, 'SubsystemsWidget', args=[insmgr.subs.subsystems], stretch=(1, 1)),
                 'Plots': {
                     'FlexLinePlot': MainWidgetItem(
-                        gui_experiments_2026_03_20,
+                        gui_experiments_2026_06_25,
                         'FlexLinePlotWidgetAllDefaults',
                         stretch=(100, 100),
                     ),
-                },           
+                },
+                'Data_Fitting': MainWidgetItem(data_fitting, 'FitterWidget', stretch=(1, 1)),
                 'Calculations': MainWidgetItem(gui_calculations_2026_05_25, 'CalcWidget', stretch = (1, 1)),
                 'Save': MainWidgetItem(nspyre.gui.widgets.save, 'SaveWidget', stretch=(1, 1)),
                 'Load': MainWidgetItem(nspyre.gui.widgets.load, 'LoadWidget', stretch=(1, 1)),
