@@ -126,7 +126,7 @@ class ExpWidget(QWidget):
                 self.all_defaults['digitizer_defaults']
             ],
 
-            "RF Coil: Pulsed ODMR": [
+            "RF Coil Pulsed ODMR": [
                 "pulsed_odmr_rf_scan",
                 self.all_defaults['pulsed_odmr_rf_params_defaults'],
                 self.all_defaults['pulsed_odmr_rf_mw_params_defaults'],
@@ -162,6 +162,24 @@ class ExpWidget(QWidget):
                 self.all_defaults['digitizer_defaults']
             ],
 
+            # "Nitrogen T1": [
+            #     "Nitrogen_T1_scan",
+            #     self.all_defaults['n_t1_params_defaults'],
+            #     self.all_defaults['n_t1_mw_params_defaults'],
+            #     'n t1',
+            #     self.all_defaults['laser_params_defaults'],
+            #     self.all_defaults['digitizer_defaults']
+            # ],
+
+            # "CNOT Calibration": [
+            #     "CNOT_cal_scan",
+            #     self.all_defaults['cnot_cal_params_defaults'],
+            #     self.all_defaults['cnot_cal_mw_params_defaults'],
+            #     'cnot cal',
+            #     self.all_defaults['laser_params_defaults'],
+            #     self.all_defaults['digitizer_defaults']
+            # ],
+
             "T2": [
                 "T2_scan",
                 self.all_defaults['t2_params_defaults'],
@@ -171,7 +189,16 @@ class ExpWidget(QWidget):
                 self.all_defaults['digitizer_defaults']
             ],
 
-            "RF Coil: T2": [
+            # "QLE T2": [
+            #     "QLE_T2_scan",
+            #     self.all_defaults['qle_t2_params_defaults'],
+            #     self.all_defaults['qle_t2_mw_params_defaults'],
+            #     'qle t2',
+            #     self.all_defaults['laser_params_defaults'],
+            #     self.all_defaults['digitizer_defaults']
+            # ],
+
+            "RF Coil T2": [
                 "T2_rf_scan",
                 self.all_defaults['t2_rf_params_defaults'],
                 self.all_defaults['t2_rf_mw_params_defaults'],
@@ -261,6 +288,15 @@ class ExpWidget(QWidget):
                 self.all_defaults['digitizer_defaults']
             ],
 
+            # "QLE NMR Correlation Spectroscopy": [
+            #     "QLE_Corr_Spec_scan",
+            #     self.all_defaults['qle_corr_spec_params_defaults'],
+            #     self.all_defaults['qle_corr_spec_mw_params_defaults'],
+            #     'qle nmr',
+            #     self.all_defaults['laser_params_defaults'],
+            #     self.all_defaults['digitizer_defaults']
+            # ],
+
             "NMR CASR": [
                 "CASR_scan",
                 self.all_defaults['casr_params_defaults'],
@@ -281,11 +317,14 @@ class ExpWidget(QWidget):
             "ODMR Smart Scan",
             "Rabi",
             "Pulsed ODMR",
-            "RF Coil: Pulsed ODMR",
-            "RF Coil: T2",
-            "T2",
+            "RF Coil Pulsed ODMR",
             "Optical T1",
             "MW T1",
+            # "Nitrogen T1",
+            # "CNOT Calibration",
+            "T2",
+            # "QLE T2",
+            "RF Coil T2",
             "DQ Relaxation",
             "DEER",
             "DEER Rabi",
@@ -295,6 +334,7 @@ class ExpWidget(QWidget):
             "DEER T1",
             "DEER T2",
             "NMR Correlation Spectroscopy",
+            # "QLE NMR Correlation Spectroscopy",
             "NMR CASR"
         ])
 
@@ -1210,7 +1250,7 @@ class ExpWidget(QWidget):
                     'pl_pt': {'display_text': 'Data Pt. for PL Trace: ',
                             'widget': pl_pt_widget},
                 }
-            case 'RF Coil: Pulsed ODMR':
+            case 'RF Coil Pulsed ODMR':
                 params = {
                         'runs': {'display_text': '# Averages per Iteration: ',
                                 'widget': SpinBox(value = defaults['runs'], int = True, bounds=(1, None))},
@@ -1280,7 +1320,7 @@ class ExpWidget(QWidget):
                     'pl_pt': {'display_text': 'Data Pt. for PL Trace: ',
                             'widget': pl_pt_widget},
                 }
-            case 'RF Coil: T2':
+            case 'RF Coil T2':
                 params = {
                         'runs': {'display_text': '# Averages per Iteration: ',
                                 'widget': SpinBox(value = defaults['runs'], int = True, bounds=(1, None))},
@@ -1521,7 +1561,7 @@ class ExpWidget(QWidget):
                                 'widget': SpinBox(value = overrides.get('rf_power', defaults['rf_power']), suffix = 'W', siPrefix = True, bounds = (1e-14, 3e-3))},
                         'pi': {'display_text': '\u03C0 Pulse: ',
                                 'widget': SpinBox(value = overrides.get('pi', defaults['pi']), suffix = 's', siPrefix = True, bounds = (1e-9, 10e-6), dec = True)}}
-            case 'RF Coil: Pulsed ODMR':
+            case 'RF Coil Pulsed ODMR':
                 params = {
                         'center_freq': {'display_text': 'Center Frequency: ',
                                 'widget': SpinBox(value = overrides.get('center_freq', defaults['center_freq']), suffix = 'Hz', siPrefix = True, bounds = (100e3, 6e9), dec = True)},
@@ -1569,6 +1609,10 @@ class ExpWidget(QWidget):
                                 'widget': SpinBox(value = overrides.get('pi', defaults['pi']), suffix = 's', siPrefix = True, bounds = (1e-9, 10e-6), dec = True)},
                         'pulse_axis': {'display_text': 'Pulse Axis',
                                 'widget': QtWidgets.QLineEdit(defaults['pulse_axis'])}}
+            case 'Nitrogen T1':
+                pass
+            case 'CNOT Calibration':
+                pass
             case 'T2':
                 params = {
                         'freq': {'display_text': 'NV Frequency: ',
@@ -1583,7 +1627,9 @@ class ExpWidget(QWidget):
                                 'widget': ComboBox(items = defaults['t2_seq'])},
                         'n': {'display_text': '# Seqs. (n): ',
                                 'widget': SpinBox(value = defaults['n'], int = True, bounds=(1, None))}}
-            case 'RF Coil: T2':
+            case 'QLE T2':
+                pass
+            case 'RF Coil T2':
                 params = {
                         'freq': {'display_text': 'NV Frequency: ',
                                 'widget': SpinBox(value = overrides.get('freq', defaults['freq']), suffix = 'Hz', siPrefix = True, bounds = (100e3, 6e9), dec = True)},
@@ -1745,6 +1791,8 @@ class ExpWidget(QWidget):
                                 'widget': QtWidgets.QLineEdit(defaults['pulse_axis'])},
                         'n': {'display_text': '# Seqs. (n): ',
                                 'widget': SpinBox(value = defaults['n'], int = True, bounds=(1, None))}}
+            case 'QLE NMR Correlation Spectroscopy':
+                pass
             case 'NMR CASR':
                 params = {
                         'freq': {'display_text': 'NV Frequency: ',
@@ -2213,7 +2261,7 @@ class ExpWidget(QWidget):
                 )
                 saved_params['array_type'] = self.all_defaults['dq_array_opts']
 
-            case 'RF Coil: T2':
+            case 'RF Coil T2':
                 self.all_defaults['t2_rf_array_opts'].insert(
                     0,
                     self.all_defaults['t2_rf_array_opts'].pop(self.all_defaults['t2_rf_array_opts'].index(saved_params['array_type']))
@@ -2453,7 +2501,7 @@ class ExpWidget(QWidget):
             elif self.experiments.currentText() in ("Rabi", "DEER Rabi"): # TODO: add correlation Rabi
                 self.fit_select.setCurrentText("Decaying Cos.")
                 self.fit_params_widget = FitParamsWidget(self.create_fit_params_widget('Fit Decaying Cos', self.all_defaults['fit_decaying_cosine_defaults']), get_param_value_funs = {ComboBox: self.get_combobox_val})
-            elif self.experiments.currentText() == "RF Coil: Pulsed ODMR":
+            elif self.experiments.currentText() == "RF Coil Pulsed ODMR":
                 self.fit_select.setCurrentText("Two Neg. Lorentz.")
                 self.fit_params_widget = FitParamsWidget(self.create_fit_params_widget('Fit Two Neg Lorentz', self.all_defaults['fit_two_neg_lorentz_defaults']), get_param_value_funs = {ComboBox: self.get_combobox_val})
             elif self.experiments.currentText() in ("T2", "Optical T1", "MW T1"):
