@@ -145,7 +145,7 @@ class ExpWidget(QWidget):
             ],
 
             "Rabi Power Calibration": [
-                "power_calibration_scan",
+                "rabi_power_calibration_scan",
                 self.all_defaults["power_calibration_params_defaults"],
                 self.all_defaults["power_calibration_mw_params_defaults"],
                 "rabi power calibration",
@@ -3381,6 +3381,5 @@ def getComboBoxVal(ComboBoxObj):
 
 def getLineEditVal(lineEditObj):
     return(lineEditObj.text())
-
 
 
