@@ -18,6 +18,7 @@ from nspyre import nspyreApp
 # module containing your class to MainWidgetItem, since the python reload()
 # function does not recursively reload modules
 import template.gui.elements
+import template.gui.data_fitting
 from template.drivers.insmgr import MyInstrumentManager
 
 _HERE = Path(__file__).parent
@@ -55,6 +56,7 @@ def main():
                 },
                 'Save': MainWidgetItem(nspyre.gui.widgets.save, 'SaveWidget', stretch=(1, 1)),
                 'Load': MainWidgetItem(nspyre.gui.widgets.load, 'LoadWidget', stretch=(1, 1)),
+                'Data_Fitting': MainWidgetItem(template.gui.data_fitting, 'FitterWidget', stretch=(1, 1)), 
             }
         )
         main_widget.show()
