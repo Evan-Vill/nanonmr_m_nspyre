@@ -248,11 +248,11 @@ def exclusion_zone_check(stage_name, current_positions, target_position):
         azi = current_positions['thor_azi']
         zaber_pos = current_positions['zaber']
 
-        b_cal_df_start, start_sheet_exists = open_calibration_spreadsheet(
+        b_cal_df_start, start_sheet_exists = try_open_calibration_spreadsheet(
             polar=current_polar
         )
 
-        b_cal_df_target, target_sheet_exists = open_calibration_spreadsheet(
+        b_cal_df_target, target_sheet_exists = try_open_calibration_spreadsheet(
             polar=target_polar
         )
 
@@ -511,5 +511,3 @@ def exclusion_zone_check(stage_name, current_positions, target_position):
 
 #     b_estimated = find_b_for_z_from_fits(z_target=88.5, azi=50, polar=35)
 #     print(f"Estimated B-field for z = 20 mm: {b_estimated:.2f} G")
-
-# %%
