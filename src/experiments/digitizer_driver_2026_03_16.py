@@ -179,9 +179,10 @@ class SpectrumDigitizer():
     # TODO: check dual channel functionality and array interleaving to confirm correct processing   
     def acquire(self):
         try:
-            data_block = next(self.multiple_recording) # dim (mem_size, segment_size, 1)
-            # print(f"shape of dig data block: {np.shape(data_block)}")  
-            # print(f"ravel shape: {np.shape(np.asarray(data_block).ravel())}")      
+            # FIXME: check size of first dimension of data_block. Should not be mem_size but should be num_segments.
+            data_block = next(self.multiple_recording) # dim (num_segment, segment_size, num_channels) where num_channels = 1 or 2 depending on self.both_ch
+            print(f"shape of dig data block: {np.shape(data_block)}")  
+            print(f"ravel shape: {np.shape(np.asarray(data_block).ravel())}")      
 
         except spcm.SpcmTimeout:
             self.card.stop(spcm.M2CMD_DATA_STOPDMA)
