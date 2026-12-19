@@ -3,13 +3,32 @@ Driver for a Thorlabs KDC101 DC servo controller with an MTS50-Z8 stage.
 
 Positions, distances, velocities, and accelerations in this wrapper are
 expressed in real-world MTS50-Z8 units: mm, mm/s, and mm/s/s.
+
+The stage carries the NDL-10C-4 variable ND filter in the BPD path. The
+transmission methods use the OD vs. position fit in
+bpd_nd_filter_transmission_fitting.py. Stage and filter coordinates are related
+by
+
+    filter A (mm) = filter_offset_mm + filter_direction * stage position (mm)
+
+with filter_offset_mm = 0 and filter_direction = +1 by default (uncalibrated).
 """
 
 from ctypes import byref, c_char_p, c_double, c_int, c_long, c_uint
 import logging
+from pathlib import Path
+import sys
 import time
 
 from thorlabs_kinesis import KCube_DC_Servo as kcube
+
+# nspyre loads drivers by file path, so make sibling modules importable
+# regardless of the working directory the instrument server was started from.
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import bpd_nd_filter_transmission_fitting as nd_fit  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +58,14 @@ class KDC101:
         standby_position_mm=DEFAULT_STANDBY_POSITION_MM,
         zero_backlash_on_start=True,
         enforce_limits=True,
+        filter_offset_mm=0.0,
+        filter_direction=1,
     ):
+        if filter_direction not in (1, -1):
+            raise ValueError("filter_direction must be +1 or -1")
+        self.filter_offset_mm = float(filter_offset_mm)
+        self.filter_direction = int(filter_direction)
+
         self.stage_serial_id = str(serial_id)
         self.serial_no = c_char_p(bytes(self.stage_serial_id, "utf-8"))
         self.poll_interval_ms = int(poll_interval_ms)
@@ -478,6 +504,106 @@ class KDC101:
     def move_to_center(self, wait=True, timeout_s=30):
         center_mm = (self.lower_bound_mm + self.upper_bound_mm) / 2.0
         return self.move_to_position(center_mm, wait=wait, timeout_s=timeout_s)
+
+    # ------------------------------------------------------------------
+    # ND filter transmission (NDL-10C-4, see bpd_nd_filter_transmission_fitting)
+    # ------------------------------------------------------------------
+
+    def set_filter_mapping(self, filter_offset_mm=None, filter_direction=None):
+        """Update the stage -> filter coordinate mapping after calibration."""
+        if filter_direction is not None:
+            if filter_direction not in (1, -1):
+                raise ValueError("filter_direction must be +1 or -1")
+            self.filter_direction = int(filter_direction)
+        if filter_offset_mm is not None:
+            self.filter_offset_mm = float(filter_offset_mm)
+        return self.filter_offset_mm, self.filter_direction
+
+    def stage_to_filter_position(self, stage_mm):
+        """Filter coordinate A (mm) for a stage position (mm)."""
+        return self.filter_offset_mm + self.filter_direction * float(stage_mm)
+
+    def filter_to_stage_position(self, filter_mm):
+        """Stage position (mm) that puts filter coordinate A (mm) in the beam."""
+        return (float(filter_mm) - self.filter_offset_mm) / self.filter_direction
+
+    def transmission_to_stage_position(self, transmission, clamp=False):
+        """Stage position (mm) for an ideal transmission fraction in (0, 1].
+
+        Raises ValueError if the transmission is outside (0, 1], below what the
+        filter can reach, or maps outside the stage limits. With clamp=True the
+        last two cases go to the nearest reachable position instead (a fraction
+        outside (0, 1] is always an error).
+        """
+        filter_mm = nd_fit.position_from_transmission(transmission, clamp=clamp)
+        stage_mm = self.filter_to_stage_position(filter_mm)
+
+        if not self.is_position_safe(stage_mm):
+            if not clamp:
+                raise ValueError(
+                    f"Transmission {transmission} needs stage position "
+                    f"{stage_mm:.4f} mm (filter A = {filter_mm:.4f} mm), outside "
+                    f"the stage range [{self.lower_bound_mm}, {self.upper_bound_mm}] mm."
+                )
+            clamped = min(max(stage_mm, self.lower_bound_mm), self.upper_bound_mm)
+            logger.warning(
+                f"Transmission {transmission} needs stage position {stage_mm:.4f} mm; "
+                f"clamping to {clamped:.4f} mm."
+            )
+            stage_mm = clamped
+        return stage_mm
+
+    def get_od(self, position_mm=None):
+        """OD at a stage position (mm), or at the current position if None."""
+        if position_mm is None:
+            position_mm = self.update_positions_callback()
+        return nd_fit.od_from_position(self.stage_to_filter_position(position_mm))
+
+    def get_transmission(self, position_mm=None):
+        """Ideal transmission fraction at a stage position, or the current one."""
+        return nd_fit.transmission_from_od(self.get_od(position_mm))
+
+    def get_transmission_range(self):
+        """(min, max) ideal transmission fraction reachable within the stage limits."""
+        filter_lo, filter_hi = sorted(
+            (
+                self.stage_to_filter_position(self.lower_bound_mm),
+                self.stage_to_filter_position(self.upper_bound_mm),
+            )
+        )
+        fit = nd_fit.get_fit()
+        filter_lo = max(filter_lo, fit["data_min_position_mm"])
+        filter_hi = min(filter_hi, fit["data_max_position_mm"])
+        if filter_lo > filter_hi:
+            raise ValueError("Stage range does not overlap the calibrated filter range.")
+        return (
+            nd_fit.transmission_from_position(filter_hi),
+            nd_fit.transmission_from_position(filter_lo),
+        )
+
+    def move_to_transmission(self, transmission, clamp=False, wait=True, timeout_s=30):
+        """Move the stage so the ND filter gives the requested transmission.
+
+        transmission is an ideal fraction in (0, 1] (e.g. 0.25 for 25%),
+        T = 10**(-OD). See transmission_to_stage_position() for range handling.
+        Returns a dict with the target and the transmission at the final position.
+        """
+        target_stage_mm = self.transmission_to_stage_position(transmission, clamp=clamp)
+        logger.info(
+            f"KDC101/MTS50-Z8 stage {int(self.stage_serial_id)}: transmission "
+            f"{transmission} -> stage {target_stage_mm:.4f} mm."
+        )
+        final_mm = self.move_to_position(target_stage_mm, wait=wait, timeout_s=timeout_s)
+        filter_mm = self.stage_to_filter_position(final_mm)
+        od = nd_fit.od_from_position(filter_mm, extrapolate=True)
+        return {
+            "requested_transmission": float(transmission),
+            "target_stage_position_mm": target_stage_mm,
+            "stage_position_mm": final_mm,
+            "filter_position_mm": filter_mm,
+            "od": od,
+            "transmission": nd_fit.transmission_from_od(od),
+        }
 
     def move_at_velocity(self, direction):
         self._assert_ready_for_motion()
